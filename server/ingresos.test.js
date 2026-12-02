@@ -150,11 +150,12 @@ describe.skipIf(!usarDb)('ingresos contra Postgres', () => {
   })
 
   describe('crearIngreso', () => {
-    test('estado según origen: manual y clases confirmado; chat y mcp pendiente', async () => {
+    test('todo nace confirmado, también lo de la IA (DEC-031); pendiente solo si se pide', async () => {
       const mk = (origen, fuente = 'Mesada') => crearIngreso({ fecha: '2026-10-05', fuente, monto: 115000, origen }, db)
       expect((await mk('manual')).ingreso).toMatchObject({ origen: 'manual', estado: 'confirmado' })
-      expect((await mk('chat')).ingreso).toMatchObject({ origen: 'chat', estado: 'pendiente' })
-      expect((await mk('mcp')).ingreso).toMatchObject({ origen: 'mcp', estado: 'pendiente' })
+      expect((await mk('chat')).ingreso).toMatchObject({ origen: 'chat', estado: 'confirmado' })
+      expect((await mk('mcp')).ingreso).toMatchObject({ origen: 'mcp', estado: 'confirmado' })
+      expect((await crearIngreso({ fecha: '2026-10-05', fuente: 'Otros', monto: 1, origen: 'mcp', estado: 'pendiente' }, db)).ingreso.estado).toBe('pendiente')
       expect((await mk('clases', 'Clases particulares')).ingreso).toMatchObject({ origen: 'clases', estado: 'confirmado' })
     })
 
@@ -209,20 +210,20 @@ describe.skipIf(!usarDb)('ingresos contra Postgres', () => {
 
   describe('aprobar, descartar y editar', () => {
     test('confirmar un pendiente; dos veces → 409; descartar solo pendientes', async () => {
-      const { ingreso } = await crearIngreso({ fecha: '2026-10-05', fuente: 'Proyectos propios', monto: 300000, origen: 'mcp' }, db)
+      const { ingreso } = await crearIngreso({ fecha: '2026-10-05', fuente: 'Proyectos propios', monto: 300000, origen: 'mcp', estado: 'pendiente' }, db)
       expect((await listarIngresos({ estado: 'pendiente' }, db))).toHaveLength(1)
       expect((await confirmarIngreso(ingreso.id, db)).ingreso.estado).toBe('confirmado')
       expect((await confirmarIngreso(ingreso.id, db)).status).toBe(409)
       expect((await descartarIngreso(ingreso.id, db)).status).toBe(409)
       expect((await confirmarIngreso(999, db)).status).toBe(404)
 
-      const { ingreso: otro } = await crearIngreso({ fecha: '2026-10-06', fuente: 'Otros', monto: 1000, origen: 'chat' }, db)
+      const { ingreso: otro } = await crearIngreso({ fecha: '2026-10-06', fuente: 'Otros', monto: 1000, origen: 'chat', estado: 'pendiente' }, db)
       expect((await descartarIngreso(otro.id, db)).ok).toBe(true)
       expect(await listarIngresos({}, db)).toHaveLength(1)
     })
 
     test('editar un pendiente conserva su estado y valida la fuente; los de clases no se editan', async () => {
-      const { ingreso } = await crearIngreso({ fecha: '2026-10-05', fuente: 'Otros', monto: 1000, origen: 'chat' }, db)
+      const { ingreso } = await crearIngreso({ fecha: '2026-10-05', fuente: 'Otros', monto: 1000, origen: 'chat', estado: 'pendiente' }, db)
       const r = await editarIngreso(ingreso.id, { fuente: 'mesada', monto: 115000, fecha: '2026-10-30' }, db)
       expect(r.ingreso).toMatchObject({ fuente: 'Mesada', monto: 115000, estado: 'pendiente', ciclo_financiero: '2026-11' })
       expect((await editarIngreso(ingreso.id, { fuente: 'Lotería' }, db)).status).toBe(400)
@@ -273,7 +274,7 @@ describe.skipIf(!usarDb)('ingresos contra Postgres', () => {
       await previsto('2026-10', { 'Sueldo Zalantos': 1480000, 'Clases particulares': 500000, Mesada: 115000, Otros: 509679 })
 
       await crearIngreso({ fecha: '2026-10-01', fuente: 'Mesada', monto: 115000 }, db)
-      await crearIngreso({ fecha: '2026-10-10', fuente: 'Proyectos propios', monto: 300000, origen: 'mcp' }, db)
+      await crearIngreso({ fecha: '2026-10-10', fuente: 'Proyectos propios', monto: 300000, origen: 'mcp', estado: 'pendiente' }, db)
       await crearIngreso({ fecha: '2026-10-12', fuente: 'Uso de fondos', monto: 50000, fondo: 'Vacaciones' }, db)
       await db`INSERT INTO ingreso (fecha, ciclo_financiero, fuente, monto, origen) VALUES ('2026-10-02', '2026-10', 'Legacy', 7000, 'manual')`
 
@@ -394,8 +395,8 @@ describe.skipIf(!usarDb)('ingresos contra Postgres', () => {
 
     test('pendientes, confirmar, descartar, resumen, similares y fuentes', async () => {
       const router = createIngresoRouter({ db })
-      const { ingreso } = await crearIngreso({ fecha: '2026-10-05', fuente: 'Proyectos propios', monto: 300000, origen: 'mcp' }, db)
-      const { ingreso: otro } = await crearIngreso({ fecha: '2026-10-06', fuente: 'Otros', monto: 1000, origen: 'chat' }, db)
+      const { ingreso } = await crearIngreso({ fecha: '2026-10-05', fuente: 'Proyectos propios', monto: 300000, origen: 'mcp', estado: 'pendiente' }, db)
+      const { ingreso: otro } = await crearIngreso({ fecha: '2026-10-06', fuente: 'Otros', monto: 1000, origen: 'chat', estado: 'pendiente' }, db)
 
       expect((await (await pedir(router, '/pendientes')).json()).map(i => i.id)).toEqual([otro.id, ingreso.id])
       expect(await (await pedir(router, `/${ingreso.id}/confirmar`, 'POST')).json()).toMatchObject({ ingreso: { estado: 'confirmado' } })

@@ -31,18 +31,16 @@ function crearServidorMcp(deps) {
     {
       capabilities: { tools: {} },
       instructions:
-        'Gastos personales en pesos chilenos (CLP). Gastos: solo lectura salvo crear_gasto, que deja el ' +
-        'gasto pendiente en la bandeja para aprobación humana. El presupuesto va por ciclo financiero ' +
-        'YYYY-MM (del 29 del mes anterior al 28 del mes nominal), no por mes calendario. ' +
-        'Clases particulares (módulo aparte): alumnos, clases y pagos. Se pueden crear alumnos, agendar, ' +
-        'mover, marcar dictada, cancelar y registrar pagos. Ingresos: registrar_ingreso y resumen_ingresos. ' +
-        'Ninguna escritura queda confirmada: los gastos quedan pendientes en la bandeja y los ingresos y ' +
-        'pagos de clases quedan por aprobar en /ingresos; un humano los aprueba. Editar, renombrar, eliminar ' +
-        'o mover plata (gastos, ingresos, viajes, clases, presupuesto, catálogos, reglas, fondos, reservas, ' +
-        'FGP, tarjetas) se hace con las tools proponer_cambio_*: dejan una propuesta en /aprobaciones con el ' +
-        'antes y el después y NO ejecutan nada hasta que una persona la aprueba; decí siempre que quedó ' +
-        'propuesto, nunca que ya se hizo. Para hallar ids y nombres exactos usá consultar y las tools de lectura. ' +
-        'Desde acá no se aprueba ni se rechaza nada.',
+        'Gastos personales en pesos chilenos (CLP). El presupuesto va por ciclo financiero YYYY-MM (del 29 ' +
+        'del mes anterior al 28 del mes nominal), no por mes calendario. crear_gasto, registrar_ingreso y ' +
+        'registrar_pago dejan lo que crean ya confirmado (no pasa por la bandeja ni por /ingresos). ' +
+        'Clases particulares (módulo aparte): alumnos, clases ' +
+        'y pagos. Editar, renombrar, eliminar o mover plata (gastos, ingresos, viajes, clases, presupuesto, ' +
+        'catálogos, reglas, fondos, reservas, FGP, tarjetas) se hace con las tools cambiar_*, que aplican el ' +
+        'cambio al tiro. Todo lo que escribís queda en el historial de la app (/historial) como hecho por la IA, ' +
+        'con el antes y el después, y la persona lo puede deshacer ahí: avisá siempre qué cambiaste. Para ' +
+        'hallar ids y nombres exactos usá consultar y las tools de lectura; ver_historial muestra los últimos ' +
+        'cambios. Desde acá no se deshace nada.',
     },
   )
   const herramientas = definicionesTools()

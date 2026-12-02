@@ -1,19 +1,17 @@
 // Tools del servidor MCP: 6 de gastos + 4 de viajes (acá) + 10 de clases particulares
-// (toolsClases.js) + 2 de ingresos (toolsIngresos.js) + 10 de propuestas y lectura general
-// (toolsPropuestas.js). Capa fina: validan el input (antes de tocar la DB) y
+// (toolsClases.js) + 2 de ingresos (toolsIngresos.js) + 10 de cambios y lectura general
+// (toolsCambios.js). Capa fina: validan el input (antes de tocar la DB) y
 // delegan en funciones que ya usa la app — ejecutarCrearGasto (mismo camino que
 // el chat de /agente), resumenCiclo, cargarCatalogos, el read service de
 // server/consultas/gastos.js y server/clases/clases.js. Sin SQL acá.
 //
-// Gastos: crear_gasto deja el gasto en estado 'pendiente' en la bandeja (/bandeja, /log).
-// Viajes (DEC-025): crear_viaje y cambiar_estado_viaje escriben directo — un viaje no es plata y
-// lo que provoca (gastos nuevos etiquetados con el viaje) sigue naciendo pendiente.
-// Clases: crean alumnos/clases y cambian estados (ver toolsClases.js).
-// Ingresos: registrar_ingreso y registrar_pago (clases) dejan el ingreso y el pago PENDIENTES de
-// aprobación humana en /ingresos, igual que crear_gasto en la bandeja (DEC-020).
-// Editar, renombrar, eliminar y mover plata (DEC-030): solo como PROPUESTA con las tools
-// proponer_cambio_* — quedan en /aprobaciones y las ejecuta una persona al aprobar. Ninguna tool
-// de este servidor aprueba, así que ningún cambio de plata se confirma sin un humano.
+// Gastos: crear_gasto deja el gasto confirmado (no pasa por /bandeja, DEC-031).
+// Viajes (DEC-025): crear_viaje y cambiar_estado_viaje escriben directo.
+// Clases: crean alumnos/clases, cambian estados y registran pagos ya confirmados (toolsClases.js).
+// Ingresos: registrar_ingreso deja el ingreso confirmado.
+// Editar, renombrar, eliminar y mover plata (DEC-031): las tools cambiar_* lo hacen directo.
+// Toda tool que escribe queda en /historial como cambio de la IA y la persona la puede deshacer
+// ahí (ver ejecutarTool y server/historial.js).
 //
 // Todas responden { ok: true, data, meta } o { ok: false, error, code } con
 // code ∈ validacion | no_autorizado | duplicado | no_encontrado | conflicto | interno.
@@ -22,7 +20,8 @@ import { z } from 'zod'
 import { ErrorTool } from './errores.js'
 import { TOOLS_CLASES, depsClases } from './toolsClases.js'
 import { TOOLS_INGRESOS, depsIngresos } from './toolsIngresos.js'
-import { TOOLS_PROPUESTAS, depsPropuestas } from './toolsPropuestas.js'
+import { TOOLS_CAMBIOS, depsCambios } from './toolsCambios.js'
+import { registrarCambios } from '../historial.js'
 import { cargarCatalogos } from '../catalogos.js'
 import { ejecutarCrearGasto } from '../agente.js'
 import { obtenerGastoPorId } from '../gastos/actualizar.js'
@@ -149,11 +148,10 @@ function validarFiltros(input) {
 const crearGasto = {
   name: 'crear_gasto',
   description: [
-    'Registra UN gasto nuevo y lo deja en la bandeja de revisión (estado "pendiente"), igual que los',
-    'que llegan por mail. NO lo confirma: una persona lo aprueba después en /bandeja de la app. No',
-    'digas que quedó confirmado ni que ya cuenta como revisado.',
-    'Usala cuando el usuario pide anotar o registrar un gasto. No sirve para editar, borrar ni',
-    'confirmar gastos existentes (no hay tool para eso).',
+    'Registra UN gasto nuevo y lo deja CONFIRMADO (no pasa por la bandeja de revisión). Queda en el',
+    'historial de la app (/historial), donde la persona lo puede corregir o deshacer.',
+    'Usala cuando el usuario pide anotar o registrar un gasto. Para editar, borrar o confirmar gastos',
+    'existentes usá cambiar_gastos.',
     'Campos: fecha YYYY-MM-DD (fecha local del servidor; "hoy" = hoy, no se aceptan fechas futuras);',
     'motivo = nombre del comercio o descripción corta; exactamente uno de `monto` (pesos chilenos,',
     'entero) o `usd` (dólares) debe ser mayor que 0, el otro en 0; `banco` es obligatorio y tiene que',
@@ -170,7 +168,7 @@ const crearGasto = {
     'no lo mandás y hay un viaje en curso que cubre la fecha, se asigna solo. Con viaje, la categoría',
     'sugerida es ALE (si el contexto es la polola) o VIAJES.',
   ].join(' '),
-  annotations: { title: 'Crear gasto pendiente', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  annotations: { title: 'Crear gasto', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   schema: z.strictObject({
     fecha: fechaSchema.describe('Fecha del gasto YYYY-MM-DD, no futura'),
     motivo: z.string().trim().min(1, 'no puede estar vacío').max(200).describe('Comercio o descripción corta (ej. "Sushi Ichiban")'),
@@ -248,7 +246,7 @@ const crearGasto = {
     return {
       data: {
         id: resultado.gastoId,
-        estado: 'pendiente',
+        estado: 'confirmado',
         fecha: input.fecha,
         motivo,
         monto,
@@ -258,7 +256,7 @@ const crearGasto = {
         contexto: guardado?.contexto ?? contexto,
         ciclo_financiero: guardado?.ciclo_financiero ?? cicloFinanciero,
         viaje_id: guardado?.viaje_id ?? viaje?.id ?? null,
-        mensaje: 'Quedó en la bandeja (/bandeja) como pendiente, esperando aprobación humana. Todavía no está confirmado.',
+        mensaje: 'Gasto registrado y confirmado. Quedó en /historial por si hay que corregirlo o deshacerlo.',
       },
       meta: {
         origen: 'mcp',
@@ -673,7 +671,7 @@ export const TOOLS = [
   listarCatalogos,
   ...TOOLS_CLASES,
   ...TOOLS_INGRESOS,
-  ...TOOLS_PROPUESTAS,
+  ...TOOLS_CAMBIOS,
 ]
 
 export const depsPorDefecto = {
@@ -689,7 +687,8 @@ export const depsPorDefecto = {
   editarViaje: (id, cambios) => editarViaje(id, cambios),
   ...depsClases,
   ...depsIngresos,
-  ...depsPropuestas,
+  ...depsCambios,
+  registrarCambios,
   ahora: () => new Date(),
 }
 
@@ -708,8 +707,15 @@ export async function ejecutarTool(nombre, args, deps = depsPorDefecto) {
   const parsed = tool.schema.safeParse(args ?? {})
   if (!parsed.success) return { ok: false, error: mensajeZod(parsed.error), code: 'validacion' }
 
+  // Una tool que escribe = una operación de la IA en el historial. Las cambiar_* (escribeSola) ya
+  // registran cada petición interna por su cuenta, agrupadas por llamada. Sin registrarCambios en
+  // `deps` (tests) se corre tal cual.
+  const correr = () => tool.handler(parsed.data, deps)
+  const registrar = !tool.annotations?.readOnlyHint && !tool.escribeSola && deps.registrarCambios
   try {
-    const { data, meta = {} } = await tool.handler(parsed.data, deps)
+    const { data, meta = {} } = registrar
+      ? await deps.registrarCambios({ actor: 'ia', canal: 'mcp' }, correr, { metodo: 'TOOL', ruta: nombre })
+      : await correr()
     return { ok: true, data, meta }
   } catch (err) {
     if (err instanceof ErrorTool) {

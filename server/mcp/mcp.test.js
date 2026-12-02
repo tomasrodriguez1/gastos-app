@@ -78,7 +78,7 @@ const deps = {
   cancelarClase: mock(async () => ({ error: 'La clase 10 ya está pagada: no se puede cancelar', code: 'conflicto', status: 409 })),
   buscarIngresosSimilares: mock(async () => []),
   crearIngreso: mock(async (d) => ({
-    ingreso: { id: 31, fecha: d.fecha, ciclo_financiero: '2026-10', fuente: 'Proyectos propios', monto: d.monto, nota: d.nota || null, origen: d.origen, estado: 'pendiente', fondo: d.fondo || null },
+    ingreso: { id: 31, fecha: d.fecha, ciclo_financiero: '2026-10', fuente: 'Proyectos propios', monto: d.monto, nota: d.nota || null, origen: d.origen, estado: 'confirmado', fondo: d.fondo || null },
   })),
   resumenIngresosCiclo: mock(async (ciclo) => ({
     ciclo: ciclo || '2026-10', rango: { desde: '2026-09-29', hasta: '2026-10-28' }, fuentes: [],
@@ -177,34 +177,37 @@ describe('auth /mcp', () => {
 })
 
 describe('descubrimiento', () => {
-  test('expone exactamente las 32 tools (6 de gastos + 4 de viajes + 10 de clases + 2 de ingresos + 10 de propuestas y lectura), sin escrituras extra', async () => {
+  test('expone exactamente las 32 tools (6 de gastos + 4 de viajes + 10 de clases + 2 de ingresos + 10 de cambios y lectura), sin escrituras extra', async () => {
     const client = await conectar()
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name).sort()).toEqual([
       'agendar_clase', 'buscar_clases', 'buscar_gastos', 'cambiar_estado_viaje', 'cancelar_clase', 'comparar_periodos', 'crear_alumno',
       'crear_gasto', 'crear_viaje', 'listar_alumnos', 'listar_catalogos', 'listar_viajes', 'marcar_cobro', 'marcar_dictada', 'mover_clase', 'registrar_ingreso',
       'registrar_pago', 'resumen_clases', 'resumen_ingresos', 'resumen_presupuesto', 'resumen_viaje', 'resumir_gastos',
-      'consultar', 'listar_propuestas', 'proponer_cambio_clases', 'proponer_cambio_configuracion', 'proponer_cambio_fondos',
-      'proponer_cambio_gastos', 'proponer_cambio_ingresos', 'proponer_cambio_presupuesto', 'proponer_cambio_tarjeta', 'proponer_cambio_viajes',
+      'consultar', 'ver_historial', 'cambiar_clases', 'cambiar_configuracion', 'cambiar_fondos',
+      'cambiar_gastos', 'cambiar_ingresos', 'cambiar_presupuesto', 'cambiar_tarjeta', 'cambiar_viajes',
     ].sort())
+    const cambiar = [
+      'cambiar_clases', 'cambiar_configuracion', 'cambiar_fondos', 'cambiar_gastos',
+      'cambiar_ingresos', 'cambiar_presupuesto', 'cambiar_tarjeta', 'cambiar_viajes',
+    ]
     const escrituras = [
-      'proponer_cambio_clases', 'proponer_cambio_configuracion', 'proponer_cambio_fondos', 'proponer_cambio_gastos',
-      'proponer_cambio_ingresos', 'proponer_cambio_presupuesto', 'proponer_cambio_tarjeta', 'proponer_cambio_viajes',
+      ...cambiar,
       'crear_gasto', 'crear_viaje', 'cambiar_estado_viaje', 'crear_alumno', 'agendar_clase', 'mover_clase', 'marcar_dictada', 'marcar_cobro', 'cancelar_clase', 'registrar_pago', 'registrar_ingreso']
     for (const t of tools) {
       expect(t.inputSchema.type).toBe('object')
       expect(t.description.length).toBeGreaterThan(80)
       expect(t.annotations.readOnlyHint).toBe(!escrituras.includes(t.name))
-      if (!t.annotations.readOnlyHint) expect(t.annotations.destructiveHint).toBe(false)
+      if (!t.annotations.readOnlyHint) expect(t.annotations.destructiveHint).toBe(cambiar.includes(t.name))
     }
     await client.close()
   })
 
-  test('ninguna tool borra, deshace, reabre, aprueba ni edita directo: toda escritura queda pendiente o es una propuesta', async () => {
+  test('editar, eliminar y mover plata solo pasan por las cambiar_* (que quedan en el historial); deshacer no está en el MCP', async () => {
     const client = await conectar()
     const { tools } = await client.listTools()
-    for (const t of tools) {
-      expect(t.name).not.toMatch(/borrar|eliminar|deshacer|reabrir|confirmar|aprobar|descartar|editar|presupuesto_/)
+    for (const t of tools.filter(x => !x.name.startsWith('cambiar_'))) {
+      expect(t.name).not.toMatch(/borrar|eliminar|deshacer|revertir|reabrir|confirmar|aprobar|descartar|editar|presupuesto_/)
     }
     await client.close()
   })
@@ -219,16 +222,16 @@ describe('descubrimiento', () => {
 describe('crear_gasto', () => {
   const base = { fecha: '2026-10-06', motivo: 'Sushi', monto: 23500, usd: 0, banco: 'edwards' }
 
-  test('éxito: banco canónico, origen mcp, estado pendiente', async () => {
+  test('éxito: banco canónico, origen mcp, queda confirmado', async () => {
     const client = await conectar()
     const r = await llamar(client, 'crear_gasto', { ...base, tipos: ['comida', 'Inventado'], contexto: 'nadie' })
     expect(r.ok).toBe(true)
     expect(r.data).toMatchObject({
-      id: 'nuevo-id', estado: 'pendiente', banco: 'Edwards', monto: 23500, usd: 0,
+      id: 'nuevo-id', estado: 'confirmado', banco: 'Edwards', monto: 23500, usd: 0,
       ciclo_financiero: '2026-10', tipos: ['Comida'],
     })
-    expect(r.data.mensaje).toContain('pendiente')
-    expect(r.data.mensaje).not.toMatch(/quedó confirmado/i)
+    expect(r.data.mensaje).toMatch(/confirmado/)
+    expect(r.data.mensaje).toContain('/historial')
     expect(r.meta).toMatchObject({ origen: 'mcp', tipos_descartados: ['Inventado'], contexto_descartado: 'nadie' })
 
     const [catalogos, input, opciones] = deps.ejecutarCrearGasto.mock.calls[0]
@@ -433,7 +436,8 @@ describe('crear_gasto contra Postgres', () => {
     await sql`DELETE FROM gastos WHERE motivo LIKE 'Test MCP crear %' AND fecha LIKE '2099-%'`
     const motivo = `Test MCP crear ${crypto.randomUUID().slice(0, 8)}`
     const monto = 10000 + Math.floor(Math.random() * 80000)
-    const real = { ...depsPorDefecto, ahora: () => new Date(2099, 11, 31, 12) }
+    // Sin historial: este test escribe en la DB de DATABASE_URL y no debe dejar entradas en /historial.
+    const real = { ...depsPorDefecto, registrarCambios: undefined, ahora: () => new Date(2099, 11, 31, 12) }
     const client = await conectar(appCon({ d: real }))
     try {
       const args = { fecha: '2099-07-10', motivo, monto, banco: banco.nombre.toUpperCase() }
@@ -441,7 +445,7 @@ describe('crear_gasto contra Postgres', () => {
       expect(r.ok).toBe(true)
       expect(r.data.ciclo_financiero).toBe('2099-07')
       const [fila] = await sql`SELECT estado, origen, es_manual, banco FROM gastos WHERE id = ${r.data.id}`
-      expect(fila).toEqual({ estado: 'pendiente', origen: 'mcp', es_manual: false, banco: banco.nombre })
+      expect(fila).toEqual({ estado: 'confirmado', origen: 'mcp', es_manual: false, banco: banco.nombre })
 
       const dup = await llamar(client, 'crear_gasto', args)
       expect(dup.code).toBe('duplicado')
@@ -544,13 +548,13 @@ describe('tools de clases', () => {
     await client.close()
   })
 
-  test('registrar_pago con clases de meses distintos informa que quedan varios pagos por confirmar', async () => {
+  test('registrar_pago con clases de meses distintos informa que quedaron varios pagos', async () => {
     const p1 = { id: 5, monto: 25000, ciclo_financiero: '2026-10' }
     const p2 = { id: 6, monto: 25000, ciclo_financiero: '2026-11' }
     deps.registrarPago.mockImplementationOnce(async () => ({ pago: p1, ingreso: { id: 9 }, pagos: [p1, p2], ingresos: [{ id: 9 }, { id: 10 }] }))
     const client = await conectar()
     const r = await llamar(client, 'registrar_pago', { clase_ids: [10, 11], fecha: '2026-10-06' })
-    expect(r).toMatchObject({ ok: true, data: { pagos: [{ id: 5 }, { id: 6 }], mensaje: expect.stringContaining('2 pagos por confirmar') } })
+    expect(r).toMatchObject({ ok: true, data: { pagos: [{ id: 5 }, { id: 6 }], mensaje: expect.stringContaining('2 pagos registrados') } })
     await client.close()
   })
 
@@ -558,19 +562,19 @@ describe('tools de clases', () => {
     const client = await conectar()
     const r = await llamar(client, 'registrar_pago', { clase_ids: [10, 11], fecha: '2026-10-06' })
     expect(r).toMatchObject({ ok: true, data: { pago: { id: 5, monto: 50000 }, ingreso: { origen: 'clases' } } })
-    // El pago por MCP siempre queda por confirmar: lo aprueba un humano en /ingresos.
-    expect(deps.registrarPago.mock.calls[0][0]).toEqual({ claseIds: [10, 11], fecha: '2026-10-06', monto: undefined, porConfirmar: true, hoy: '2026-10-06' })
-    expect(r).toMatchObject({ meta: { por_confirmar: true }, data: { mensaje: expect.stringContaining('por confirmar'), pagos: [{ id: 5 }], ingresos: [{ id: 9 }] } })
+    // El pago por MCP queda confirmado al tiro (DEC-031); se deshace en /historial.
+    expect(deps.registrarPago.mock.calls[0][0]).toEqual({ claseIds: [10, 11], fecha: '2026-10-06', monto: undefined, porConfirmar: false, hoy: '2026-10-06' })
+    expect(r).toMatchObject({ meta: { por_confirmar: false }, data: { mensaje: expect.stringContaining('/historial'), pagos: [{ id: 5 }], ingresos: [{ id: 9 }] } })
     expect(await llamar(client, 'registrar_pago', { clase_ids: [], fecha: '2026-10-06' })).toMatchObject({ code: 'validacion' })
     await client.close()
   })
 })
 
 describe('tools de ingresos', () => {
-  test('registrar_ingreso: queda pendiente (origen mcp), nunca confirmado', async () => {
+  test('registrar_ingreso: queda confirmado (origen mcp)', async () => {
     const client = await conectar()
     const r = await llamar(client, 'registrar_ingreso', { fuente: 'proyectos propios', monto: 300000, fecha: '2026-10-05', nota: 'Landing' })
-    expect(r).toMatchObject({ ok: true, data: { estado: 'pendiente', origen: 'mcp', mensaje: expect.stringContaining('pendiente de aprobación') }, meta: { origen: 'mcp' } })
+    expect(r).toMatchObject({ ok: true, data: { estado: 'confirmado', origen: 'mcp', mensaje: expect.stringContaining('/historial') }, meta: { origen: 'mcp' } })
     expect(deps.crearIngreso.mock.calls[0][0]).toEqual({
       fecha: '2026-10-05', fuente: 'proyectos propios', monto: 300000, nota: 'Landing', fondo: undefined, origen: 'mcp',
     })
@@ -677,20 +681,15 @@ describe.skipIf(!URL_TEST_CLASES || URL_TEST_CLASES === process.env.DATABASE_URL
       const pago = await llamar(client, 'registrar_pago', { clase_ids: ids, fecha: '2026-10-06', monto: 50000 })
       // Clases de octubre → ingreso del ciclo de NOVIEMBRE, aunque el pago sea del 6 de octubre.
       expect(pago).toMatchObject({ ok: true, data: { ingreso: { fuente: 'Clases particulares', ciclo_financiero: '2026-11', fecha: '2026-10-06' } } })
-      // Por MCP el pago y su ingreso quedan PENDIENTES: las clases siguen sin cobrar y en la deuda.
-      expect(pago.data.pago).toMatchObject({ estado: 'pendiente' })
+      // Por MCP el pago y su ingreso quedan confirmados al tiro (DEC-031): las clases pasan a pagadas.
+      expect(pago.data.pago).toMatchObject({ estado: 'confirmado' })
       const [ing] = await db`SELECT origen, estado, monto::int FROM ingreso`
-      expect(ing).toEqual({ origen: 'clases', estado: 'pendiente', monto: 50000 })
-      expect((await db`SELECT DISTINCT cobro FROM clase`).map(x => x.cobro)).toEqual(['pendiente'])
-      const despues = await llamar(client, 'resumen_clases')
-      expect(despues.data).toMatchObject({ cobrado: 0, deuda_total: 50000, por_confirmar_total: 50000 })
-      expect(await llamar(client, 'cancelar_clase', { clase_id: ids[0] })).toMatchObject({ code: 'conflicto' })
-      expect(await llamar(client, 'registrar_pago', { clase_ids: ids, fecha: '2026-10-06' })).toMatchObject({ code: 'conflicto' })
-
-      // El humano lo aprueba en /ingresos (acá, por el dominio): recién ahí queda cobrado.
-      expect((await ciclo.aprobarIngreso((await db`SELECT id FROM ingreso`)[0].id, db)).ingreso.estado).toBe('confirmado')
+      expect(ing).toEqual({ origen: 'clases', estado: 'confirmado', monto: 50000 })
       expect((await db`SELECT DISTINCT cobro FROM clase`).map(x => x.cobro)).toEqual(['pagado'])
       expect((await llamar(client, 'resumen_clases')).data).toMatchObject({ cobrado: 50000, deuda_total: 0 })
+      // Ya pagadas: no se pueden volver a pagar ni cancelar.
+      expect(await llamar(client, 'cancelar_clase', { clase_id: ids[0] })).toMatchObject({ code: 'conflicto' })
+      expect(await llamar(client, 'registrar_pago', { clase_ids: ids, fecha: '2026-10-06' })).toMatchObject({ code: 'conflicto' })
       await client.close()
     } finally {
       await db.end({ timeout: 5 })

@@ -2,16 +2,15 @@
 // el agente conversacional (server/agente.js) reutilice el mismo camino que
 // la ingesta de mail, en vez de duplicar el INSERT.
 //
-// Por defecto nace 'pendiente': ni la ingesta de mail ni el agente confirman
-// un gasto por sí solos, eso es siempre un acto humano en /bandeja o /log.
-// `estado` es override-able solo porque la ingesta de mail también necesita
-// insertar como 'error_parseo' cuando ni el regex ni la IA rescatan los
-// campos — el agente conversacional nunca usa ese valor.
+// Por defecto nace 'pendiente': lo que llega por mail pasa por /bandeja. Lo que crea la IA
+// (agente del chat y MCP, vía ejecutarCrearGasto) nace 'confirmado' y queda en /historial, donde
+// se deshace si estaba mal (DEC-031). La ingesta de mail también usa 'error_parseo' cuando ni el
+// regex ni la IA rescatan los campos.
 //
 // Viajes (DEC-024): `viaje_id` undefined = autodetectar (el único viaje 'en_curso' cuyo rango
 // cubre la fecha); null = sin viaje; string = ese viaje. Con viaje, el presupuesto_manual pasa a
 // ser la sugerencia del viaje (ALE/VIAJES) aunque la memoria de comercios trajera otro — el
-// mismo Uber de todos los días, en un viaje, es gasto del viaje. Sigue naciendo 'pendiente'.
+// mismo Uber de todos los días, en un viaje, es gasto del viaje.
 
 import sql from '../db/client.js'
 import { obtenerCicloFinanciero, obtenerMesCalendario } from '../../src/utils/ciclos.js'
@@ -58,7 +57,7 @@ export async function crearGastoPendiente({
 
   const pagado = resolverPagado(banco, false)
 
-  await sql`
+  const [gasto] = await sql`
     INSERT INTO gastos (
       id, fecha, mes, ciclo_financiero, motivo, banco, tipos, contexto,
       monto, monto_real, usd, es_manual, estado, origen, fuente_id, payload_raw,
@@ -68,7 +67,8 @@ export async function crearGastoPendiente({
       ${monto}, ${monto}, ${usd}, false, ${estado}, ${origen}, ${fuente_id}, ${payload_raw},
       ${presupuesto_manual}, ${viajeId}, ${pagado}, NOW()
     )
+    RETURNING *
   `
 
-  return { gastoId, fecha, mes, cicloFinanciero, estado, viajeId }
+  return { gastoId, fecha, mes, cicloFinanciero, estado, viajeId, gasto }
 }

@@ -3,7 +3,6 @@ import { Link, NavLink, useLocation } from 'react-router-dom'
 import { usePrivacyMode } from '../../contexts/PrivacyModeContext'
 import { useAuth } from '../../contexts/AuthContext'
 import { useCantidadPendientesIngresos } from '../../hooks/useIngresos'
-import { useCantidadPropuestas } from '../../hooks/usePropuestas'
 
 // ─── Íconos SVG inline ────────────────────────────────────────────────────────
 
@@ -87,11 +86,12 @@ function IconIngresos() {
   )
 }
 
-function IconAprobaciones() {
+function IconHistorial() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" />
-      <path d="m8 12 3 3 5-6" />
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
     </svg>
   )
 }
@@ -179,7 +179,7 @@ const NAVEGACION_DESKTOP = [
       { to: '/', end: true, icon: IconDashboard, label: 'Inicio' },
       { to: '/gastos', icon: IconGastos, label: 'Gastos' },
       { to: '/bandeja', icon: IconGastos, label: 'Bandeja', pendientes: true },
-      { to: '/aprobaciones', icon: IconAprobaciones, label: 'Aprobaciones', pendientesPropuestas: true },
+      { to: '/historial', icon: IconHistorial, label: 'Historial' },
     ],
   },
   {
@@ -216,7 +216,7 @@ const MOBILE_NAV_PRINCIPAL = [
 
 const MOBILE_NAV_MAS = [
   { to: '/bandeja', icon: IconGastos, label: 'Bandeja', pendientes: true },
-  { to: '/aprobaciones', icon: IconAprobaciones, label: 'Aprobaciones', pendientesPropuestas: true },
+  { to: '/historial', icon: IconHistorial, label: 'Historial' },
   { to: '/ingresos', icon: IconIngresos, label: 'Ingresos', pendientesIngresos: true },
   { to: '/cashflow', icon: IconCashflow, label: 'Flujo' },
   { to: '/analisis', icon: IconAnalisis, label: 'Histórico' },
@@ -239,9 +239,7 @@ export function Sidebar({ gastos = [], gastosLocales = [] }) {
     .filter(gasto => gasto.estado === 'pendiente' || gasto.estado === 'error_parseo').length
   // Ingresos (y pagos de clases) que registró una IA y esperan aprobación humana.
   const ingresosPendientes = useCantidadPendientesIngresos(location.pathname)
-  // Cambios que propuso el MCP (editar, eliminar, mover plata) y esperan aprobación.
-  const propuestasPendientes = useCantidadPropuestas(location.pathname)
-  const contador = (item) => (item.pendientes ? pendientes : item.pendientesIngresos ? ingresosPendientes : item.pendientesPropuestas ? propuestasPendientes : 0)
+  const contador = (item) => (item.pendientes ? pendientes : item.pendientesIngresos ? ingresosPendientes : 0)
 
   const navClass = ({ isActive }) =>
     `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
@@ -441,9 +439,9 @@ export function Sidebar({ gastos = [], gastosLocales = [] }) {
           >
             <span className="relative">
               <IconMas />
-              {pendientes + ingresosPendientes + propuestasPendientes > 0 && (
+              {pendientes + ingresosPendientes > 0 && (
                 <span className="absolute -top-2 -right-3 min-w-[15px] rounded-full bg-amber-500 px-1 text-center text-[9px] font-bold leading-[15px] text-slate-950">
-                  {pendientes + ingresosPendientes + propuestasPendientes}
+                  {pendientes + ingresosPendientes}
                 </span>
               )}
             </span>

@@ -34,8 +34,8 @@ import { migrateTarjetaAbono } from './db/migrate-tarjeta-abono.js'
 import { fgpRouter } from './fgp.js'
 import { migrateViajes } from './db/migrate-viajes.js'
 import { migratePagadoContado } from './db/migrate-pagado-contado.js'
-import { migratePropuestas } from './db/migrate-propuestas.js'
-import { propuestaRouter } from './propuestas.js'
+import { migrateHistorial } from './db/migrate-historial.js'
+import { historialMiddleware, historialRouter } from './historial.js'
 import { registrarManejador } from './internas.js'
 import { viajeRouter } from './viajes.js'
 import { listarComercios, olvidarComercio } from './comercios.js'
@@ -68,10 +68,11 @@ await migrateTarjetaPago()
 await migrateTarjetaAbono()
 await migrateViajes()
 await migratePagadoContado()
-await migratePropuestas()
 if (process.env.RUN_SCHEMA_INIT === 'true' || process.env.NODE_ENV !== 'production') {
   await initSchema()
 }
+// Al final: pone el trigger de historial en todas las tablas que crearon las migraciones anteriores.
+await migrateHistorial()
 
 // ─── AUTENTICACIÓN PASSKEY (WebAuthn) ────────────────────────────────────────
 // Montado antes del gate para que /api/auth/* nunca quede detrás de él —
@@ -99,6 +100,12 @@ app.use('*', createAuthMiddleware(ACCESS_TOKEN))
 
 app.use('*', cors({ origin: CORS_ORIGIN }))
 
+// ─── HISTORIAL DE CAMBIOS (DEC-031) ──────────────────────────────────────────
+// Toda escritura bajo /api/* (UI o llamada interna del MCP) queda registrada con su antes y
+// después para poder deshacerla en /historial. Ver server/historial.js.
+
+app.use('/api/*', historialMiddleware())
+
 // ─── AGENTE CONVERSACIONAL (F3) ──────────────────────────────────────────────
 // A diferencia de /api/ingesta, esto es una sesión de browser autenticada
 // (passkey/ACCESS_TOKEN) — se monta después del gate global y hereda esa auth,
@@ -112,7 +119,7 @@ app.route('/api/clases', clasesRouter)
 app.route('/api/fondos-ahorro', fondoAhorroRouter)
 app.route('/api/fgp', fgpRouter)
 app.route('/api/viajes', viajeRouter)
-app.route('/api/propuestas', propuestaRouter)
+app.route('/api/historial', historialRouter)
 
 // ─── GASTOS ──────────────────────────────────────────────────────────────────
 
@@ -688,7 +695,7 @@ async function shutdown(signal) {
 process.on('SIGTERM', () => { shutdown('SIGTERM') })
 process.on('SIGINT', () => { shutdown('SIGINT') })
 
-// Las propuestas aprobadas y las lecturas del MCP llaman a la propia API (server/internas.js).
+// Las escrituras y lecturas del MCP llaman a la propia API (server/internas.js).
 registrarManejador(app.fetch)
 
 // idleTimeout: Bun corta por defecto toda conexión que pasa 10s sin enviar

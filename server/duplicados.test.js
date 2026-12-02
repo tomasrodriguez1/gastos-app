@@ -155,7 +155,7 @@ describe('ejecutarCrearGasto — bloqueo por duplicado', () => {
 
     expect(resultado.bloqueado).toBeUndefined()
     expect(resultado.gastoId).toBeTruthy()
-    expect(resultado.estado).toBe('pendiente')
+    expect(resultado.estado).toBe('confirmado')
     idsCreados.push(resultado.gastoId)
   })
 })

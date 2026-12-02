@@ -1,11 +1,12 @@
-// Llamadas de la app a su propia API, sin pasar por la red ni por el login (DEC-030).
+// Llamadas de la app a su propia API, sin pasar por la red ni por el login (DEC-030, DEC-031).
 //
-// Sirven para dos cosas: ejecutar una propuesta aprobada con el mismo código que usa la UI, y
-// que el MCP lea recursos que ya expone la API. Una petición es "interna" solo si el objeto
-// Request quedó registrado acá: ese WeakSet vive en el proceso y no se puede falsificar desde
-// afuera (no es un header ni un token). El gate global lo consulta con esSolicitudInterna.
+// Sirven para que el MCP edite con el mismo código que usa la UI (mismas validaciones, mismos
+// efectos colaterales) y lea recursos que ya expone la API. Una petición es "interna" solo si el
+// objeto Request quedó registrado acá: ese WeakMap vive en el proceso y no se puede falsificar desde
+// afuera (no es un header ni un token). El gate global lo consulta con esSolicitudInterna y el
+// historial lee de acá quién hizo el cambio (`autor`).
 
-const internas = new WeakSet()
+const internas = new WeakMap()
 let manejador = null
 
 // index.js registra `app.fetch` una vez armadas todas las rutas.
@@ -17,11 +18,17 @@ export function esSolicitudInterna(req) {
   return internas.has(req)
 }
 
+// { actor, canal, grupo, titulo, motivo } de una petición interna, o null.
+export function autorInterno(req) {
+  return internas.get(req) || null
+}
+
 /**
  * Ejecuta `metodo ruta` contra la app. Devuelve { status, ok, json }, donde `json` es null si el
  * cuerpo de la respuesta no es JSON. `ruta` va con su query y sin host (ej. "/api/gastos/ab%20c").
+ * `autor` (opcional) es lo que el historial registra como quién lo hizo.
  */
-export async function llamarInterno({ metodo, ruta, body }) {
+export async function llamarInterno({ metodo, ruta, body, autor = null }) {
   if (!manejador) throw new Error('La API interna no está registrada')
   const init = { method: metodo, headers: {} }
   if (body !== undefined && metodo !== 'GET') {
@@ -29,7 +36,7 @@ export async function llamarInterno({ metodo, ruta, body }) {
     init.body = JSON.stringify(body)
   }
   const req = new Request(`http://interno${ruta}`, init)
-  internas.add(req)
+  internas.set(req, autor)
   const res = await manejador(req)
   const texto = await res.text()
   let json

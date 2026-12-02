@@ -5,13 +5,14 @@ grupos de tools:
   (DEC-017).
 - **Clases particulares:** crean y cambian estados, pero no borran ni deshacen nada (DEC-019).
 - **Ingresos:** `registrar_ingreso` y `resumen_ingresos` (DEC-020).
-- **Propuestas y lectura general:** `proponer_cambio_*`, `listar_propuestas` y `consultar`
-  (DEC-030). Es la única vía para editar, renombrar, eliminar o mover plata, y nunca ejecuta.
+- **Cambios y lectura general:** `cambiar_*`, `ver_historial` y `consultar` (DEC-031). Es la vía
+  para editar, renombrar, eliminar o mover plata, y ejecuta al tiro.
 
-**Regla común: ninguna escritura del MCP queda confirmada.** Los gastos quedan `pendiente` en la
-bandeja, los ingresos y los pagos de clases quedan `pendiente` / por confirmar en `/ingresos`, y
-cualquier edición, eliminación o movimiento de plata queda como **propuesta** en `/aprobaciones`.
-Un humano aprueba o descarta. El MCP no tiene ninguna tool para aprobar ni rechazar.
+**Regla común: la IA escribe y todo queda en `/historial`** (DEC-031, reemplaza las aprobaciones de
+DEC-030). Cada tool que escribe es una operación de la IA con el antes y el después de cada fila, y
+la persona la deshace ahí (sola o con su grupo). El MCP no tiene tools para deshacer. Lo que crea
+queda confirmado al tiro: gastos fuera de la bandeja e ingresos y pagos de clases fuera de "por
+aprobar".
 
 # Gastos App — Integraciones
 
@@ -205,9 +206,8 @@ grupos de tools:
 - **Clases particulares:** crean y cambian estados, pero no borran ni deshacen nada (DEC-019).
 - **Ingresos:** `registrar_ingreso` y `resumen_ingresos` (DEC-020).
 
-**Regla común: ninguna escritura del MCP queda confirmada.** Los gastos quedan `pendiente` en la
-bandeja, y los ingresos y los pagos de clases quedan `pendiente` / por confirmar en `/ingresos`.
-Un humano aprueba o descarta. No hay tools para aprobar, editar ni borrar.
+**Regla común (DEC-031): lo que escribe el MCP queda confirmado y en `/historial`**, donde la
+persona lo deshace. Editar y borrar es con las `cambiar_*`.
 
 | Aspecto | Detalle |
 |---------|---------|
@@ -217,32 +217,41 @@ Un humano aprueba o descarta. No hay tools para aprobar, editar ni borrar.
 | Auth | `Authorization: Bearer <MCP_TOKEN>`, con comparación timing-safe. Es un token propio, distinto de `INGESTA_TOKEN` y `ACCESS_TOKEN`. Sin `MCP_TOKEN` o sin el Bearer correcto responde `401` siempre, también en dev. Se monta antes del gate global y queda exento de él, igual que `/api/ingesta` |
 | Tools de gastos (6) | `crear_gasto` (la única escritura de gastos; `viaje` opcional por nombre), `buscar_gastos` y `resumir_gastos` (filtro `viaje` por nombre; `resumir_gastos` acepta `agrupar_por: viaje`, con el nombre como clave y `(sin viaje)` para el resto), `comparar_periodos`, `resumen_presupuesto`, `listar_catalogos` |
 | Tools de viajes (4) | Lectura: `listar_viajes` (por viaje: total, `gasto_antes`/`gasto_durante`, `dias`, `por_dia`, `pct_ale`, `usd_sin_convertir`), `resumen_viaje` (`{ viaje }` → total, `restante` vs presupuesto, antes/durante, `por_dia_durante`, `por_grupo` con subcategorías y %, `pendientes_revision`, `mayores_gastos` top 5). Escritura directa (DEC-025): `crear_viaje` (`{ nombre, fecha_desde, fecha_hasta, estado?: planificado\|en_curso, presupuesto?, emoji?, nota? }`; `code: conflicto` si el nombre ya existe) y `cambiar_estado_viaje` (`{ viaje, estado }`, idempotente). Ambas devuelven `meta.aviso` si quedan dos viajes en curso con fechas cruzadas (la autodetección se apaga) |
-| Tools de clases (10) | Lectura: `listar_alumnos`, `buscar_clases`, `resumen_clases`. Escritura: `crear_alumno`, `agendar_clase`, `mover_clase`, `marcar_dictada`, `marcar_cobro` (pide la plata o la desmarca; no crea ingreso, DEC-027), `cancelar_clase`, `registrar_pago` (deja el pago y el `ingreso` "Clases particulares" **por confirmar**; las clases no pasan a pagadas hasta que se aprueba) |
+| Tools de clases (10) | Lectura: `listar_alumnos`, `buscar_clases`, `resumen_clases`. Escritura: `crear_alumno`, `agendar_clase`, `mover_clase`, `marcar_dictada`, `marcar_cobro` (pide la plata o la desmarca; no crea ingreso, DEC-027), `cancelar_clase`, `registrar_pago` (deja el pago y el `ingreso` "Clases particulares" **confirmados** y las clases pagadas, DEC-031) |
 | Tools de ingresos (2) | `registrar_ingreso` (escritura: queda `pendiente`, `origen='mcp'`) y `resumen_ingresos` (lectura) |
-| Tools de propuestas (10) | `proponer_cambio_gastos`, `_viajes`, `_ingresos`, `_clases`, `_presupuesto`, `_configuracion`, `_fondos`, `_tarjeta`: entrada `{ accion, datos, motivo? }`; la descripción de cada tool lista sus acciones y el `datos` de cada una. Más `listar_propuestas` (`{ estado?, limite? }`) y `consultar` (`{ recurso, ciclo?, estado?, id?, nombre? }`, solo lectura, ver abajo) |
-| No hay | Tools para aprobar, rechazar o ejecutar directo una propuesta; para crear gastos, ingresos o pagos ya confirmados; para aprobar, descartar o confirmar ingresos y pagos de clases; para tocar passkeys, auth o la ingesta; ni SQL libre. Las edición/eliminación existen solo como propuesta. No llama a Groq ni a OpenAI |
-| Implementación | `server/mcp/index.js` (transporte y auth), `server/mcp/tools.js` (schemas, descripciones y handlers de gastos), `server/mcp/toolsClases.js` (tools de clases), `server/mcp/toolsPropuestas.js` y `server/mcp/acciones.js` (propuestas y `consultar`), `server/propuestas.js` (dominio de propuestas y `/api/propuestas`), `server/internas.js` (llamadas internas), `server/mcp/errores.js` (`ErrorTool`), `server/consultas/gastos.js` (búsqueda y agregación por fechas), `server/clases/clases.js` (dominio de clases) |
+| Tools de cambios (10) | `cambiar_gastos`, `cambiar_viajes`, `cambiar_ingresos`, `cambiar_clases`, `cambiar_presupuesto`, `cambiar_configuracion`, `cambiar_fondos`, `cambiar_tarjeta`: entrada `{ accion, datos, motivo? }`; la descripción de cada tool lista sus acciones y el `datos` de cada una. Más `ver_historial` (`{ actor?: ia\|humano, limite? }`) y `consultar` (`{ recurso, ciclo?, estado?, id?, nombre? }`, solo lectura, ver abajo) |
+| No hay | Tools para deshacer cambios (es de la persona, en `/historial`); para crear gastos, ingresos o pagos ya confirmados; para aprobar o descartar ingresos y confirmar pagos de clases; para tocar passkeys, auth o la ingesta; ni SQL libre. No llama a Groq ni a OpenAI |
+| Implementación | `server/mcp/index.js` (transporte y auth), `server/mcp/tools.js` (schemas, descripciones y handlers de gastos; registra en el historial las tools que escriben), `server/mcp/toolsClases.js` (tools de clases), `server/mcp/toolsCambios.js` y `server/mcp/acciones.js` (`cambiar_*`, `ver_historial`, `consultar` y la lista blanca), `server/historial.js` (historial y `/api/historial`), `server/internas.js` (llamadas internas con autor), `server/mcp/errores.js` (`ErrorTool`), `server/consultas/gastos.js` (búsqueda y agregación por fechas), `server/clases/clases.js` (dominio de clases) |
 
-### Propuestas de cambio (DEC-030)
+### Cambios por dominio (DEC-031)
 
-Cada `proponer_cambio_*` valida `datos` con Zod, lee el estado actual (para el antes/después y para
-validar contra los catálogos), arma una petición a la API de la app y la guarda en `propuesta` como
-`pendiente`. Responde `{ lote, estado: "pendiente", propuestas: [{ id, riesgo, titulo }], mensaje }`.
-Decir "ya se hizo" es un error: lo único cierto es que quedó esperando aprobación. Errores comunes:
-`validacion` (datos mal formados, banco o tipo que no existe, fecha futura, o una edición que deja todo
-igual), `no_encontrado` (el gasto, viaje, ingreso, etc. no existe) y `conflicto` (por ejemplo editar un
-ingreso de pago de clases).
+Cada `cambiar_*` valida `datos` con Zod, lee el estado actual (para el antes/después y para validar
+contra los catálogos), arma una o más peticiones a la API de la app y las **ejecuta enseguida** con
+llamadas internas (`server/internas.js`) por el mismo endpoint que usa la UI. Cada petición lleva el
+autor `{ actor: 'ia', canal: 'mcp', grupo, titulo, motivo }` y queda como operación en `/historial`;
+todas las de una llamada comparten `grupo`. Se ejecutan en orden y se corta en la primera que falla.
 
-| Tool | Acciones (`accion`) | Riesgo |
-|------|---------------------|--------|
-| `proponer_cambio_gastos` | `editar` (campos o motivo), `confirmar` (`ids`, una propuesta por gasto), `eliminar` (`ids`), `no_duplicado` | edición / eliminación |
-| `proponer_cambio_viajes` | `editar` (también renombrar), `eliminar`, `asignar_gastos`, `quitar_gastos` | edición / eliminación |
-| `proponer_cambio_ingresos` | `editar`, `eliminar`, `crear_fuente`, `editar_fuente` | dinero / eliminación / edición |
-| `proponer_cambio_clases` | `editar_alumno`, `crear_familia`, `editar_familia`, `eliminar_familia`, `eliminar_clase`, `deshacer_pago` | edición / eliminación / dinero |
-| `proponer_cambio_presupuesto` | `editar` (montos de categorías, ingresos previstos y fondos de un ciclo; con guardia), `copiar_ciclo_anterior` | edición / eliminación |
-| `proponer_cambio_configuracion` | `catalogo_crear`, `catalogo_renombrar`, `catalogo_eliminar`, `regla_crear`, `regla_editar`, `regla_eliminar`, `olvidar_comercio` | edición / eliminación |
-| `proponer_cambio_fondos` | `reserva_crear`, `reserva_editar`, `reserva_saldo`, `ahorro_movimiento`, `fgp_movimiento`, `fgp_borrar_movimiento`, `fgp_traspaso`, `fgp_standby` | edición / dinero / eliminación |
-| `proponer_cambio_tarjeta` | `pagar` (`origen` fondo, directo o abonos), `abono`, `borrar_abono`, `fondo_aporte`, `fondo_retiro`, `fondo_saldo`, `fondo_borrar_movimiento`, `ciclo` | dinero / eliminación / edición |
+Responde `{ accion, grupo, hechas: [{ titulo, detalle }], fallo?, sin_hacer?, mensaje }`, donde
+`detalle` = `[{ campo, antes, despues }]`. Si falla la primera petición, es un error de la tool.
+Errores comunes: `validacion` (datos mal formados, banco o tipo que no existe, fecha futura, o una
+edición que deja todo igual), `no_encontrado` (el gasto, viaje, ingreso, etc. no existe) y `conflicto`
+(por ejemplo editar un ingreso de pago de clases).
+
+| Tool | Acciones (`accion`) |
+|------|---------------------|
+| `cambiar_gastos` | `editar` (campos o motivo), `confirmar` (`ids`, una operación por gasto), `eliminar` (`ids`), `no_duplicado` |
+| `cambiar_viajes` | `editar` (también renombrar), `eliminar`, `asignar_gastos`, `quitar_gastos` |
+| `cambiar_ingresos` | `editar`, `eliminar`, `crear_fuente`, `editar_fuente` |
+| `cambiar_clases` | `editar_alumno`, `crear_familia`, `editar_familia`, `eliminar_familia`, `eliminar_clase`, `deshacer_pago` |
+| `cambiar_presupuesto` | `editar` (montos de categorías, ingresos previstos y fondos de un ciclo), `copiar_ciclo_anterior` |
+| `cambiar_configuracion` | `catalogo_crear`, `catalogo_renombrar`, `catalogo_eliminar`, `regla_crear`, `regla_editar`, `regla_eliminar`, `olvidar_comercio` |
+| `cambiar_fondos` | `reserva_crear`, `reserva_editar`, `reserva_saldo`, `ahorro_movimiento`, `fgp_movimiento`, `fgp_borrar_movimiento`, `fgp_traspaso`, `fgp_standby` |
+| `cambiar_tarjeta` | `pagar` (`origen` fondo, directo o abonos), `abono`, `borrar_abono`, `fondo_aporte`, `fondo_retiro`, `fondo_saldo`, `fondo_borrar_movimiento`, `ciclo` |
+
+Las otras tools que escriben (`crear_gasto`, `crear_viaje`, `cambiar_estado_viaje`, las de clases y
+`registrar_ingreso`) corren dentro de `registrarCambios` (`server/historial.js`): una llamada = una
+operación de la IA en el historial. El chat de `/agente` hace lo mismo con sus tools de escritura
+(`canal: 'agente'`, un grupo por turno).
 
 **`consultar`** devuelve lo que la UI muestra y las otras tools de lectura no. `recurso` ∈ `presupuesto`
 (necesita `ciclo`), `presupuesto_ciclos`, `catalogo_grupos` (con ids y subcategorías), `catalogo_tipos`,
@@ -252,18 +261,16 @@ ingreso de pago de clases).
 `tarjeta_fondo`, `tarjeta_abonos`, `tarjeta_ciclos`, `fgp_movimientos` y `fgp_standby`. Solo GET, sobre
 una lista fija de rutas; las listas de más de 200 filas se cortan y `meta.cortado` lo indica.
 
-**Aprobación (`/api/propuestas`, solo desde la app):** `GET /?estado` (por defecto `pendiente` y
-`error`), `GET /contador` → `{ pendientes }`, `POST /:id/aprobar`, `POST /:id/rechazar`. Aprobar
-ejecuta `peticion` con una llamada interna (`server/internas.js`) por el mismo endpoint que usa la UI;
-antes verifica la lista blanca y, si hay `guardia`, que el dato no haya cambiado. Respuestas: `200` con
-la propuesta, `404` si no existe, `409` si ya no está pendiente o si el endpoint falló (la propuesta
-queda en `error` con el motivo y se puede reintentar).
+**Deshacer (`/api/historial`, solo desde la app):** `GET /?actor&limite&antes` y
+`POST /revertir` con `{ ids }` o `{ grupo }`. El token del MCP no llega ahí. Ver
+`docs/context/context.md` (API — Historial de cambios).
 
 **Lista blanca (`ESCRITURAS_PERMITIDAS`):** gastos (`PATCH`/`DELETE /:id`, `duplicados/excluir`),
 ingresos (`PATCH`/`DELETE /:id`, fuentes), viajes (`PATCH`/`DELETE /:id`, `asignar`, `desasignar`),
 clases (alumnos, familias, `DELETE /:id`, `DELETE /pagos/:id`), presupuesto (`PUT /:ciclo`,
 `copiar-anterior`), catálogos, reglas de mapeo, comercios, reservas, fondos de ahorro, FGP y tarjeta
-(ciclos, fondo, abonos, `pagar`). Fuera: `/api/auth/*`, `/api/ingesta`, `/api/propuestas`, `/api/datos`,
+(ciclos, fondo, abonos, `pagar`). Se valida antes de ejecutar (las peticiones las arma `preparar`, no el
+modelo; es una defensa extra). Fuera: `/api/auth/*`, `/api/ingesta`, `/api/historial`, `/api/datos`,
 aprobar o descartar ingresos, confirmar pagos de clases, y las altas ya confirmadas de ingresos.
 
 **`crear_gasto` y la bandeja:** usa el mismo insert que el chat de `/agente`
@@ -317,19 +324,19 @@ devuelven las clases con: `id`, `alumno_id`, `alumno`, `fecha`, `hora_inicio`, `
 | `marcar_dictada` | `clase_id` | `programada` → `dictada`. No cobra |
 | `marcar_cobro` | `clase_ids` (1–50), `cobro` (`cobrado` \| `pendiente`) | `pendiente` → `cobrado` o al revés. Solo dictadas, sin pago. No crea ingreso y siguen en la deuda (DEC-027) |
 | `cancelar_clase` | `clase_id` | → `cancelada` (no se borra), si `cobro` es `pendiente` o `cobrado` y no hay pago por confirmar |
-| `registrar_pago` | `clase_ids` (1–50), `fecha` (no futura), `monto?` (verificación) | En una transacción crea el `pago` (`estado='pendiente'`) y el `ingreso` con fuente "Clases particulares", la fecha del pago y `origen='clases'`, también `pendiente`, en el ciclo del **mes siguiente a las clases** (las de octubre son ingreso del ciclo de noviembre, aunque se paguen en octubre; DEC-021). Si las clases son de meses distintos crea un pago e ingreso por ciclo (`data.pagos` / `data.ingresos`; `pago` / `ingreso` = el primero). Las clases (mismo alumno o hermanos de una misma familia, todas `dictada` y sin pagar: `pendiente` o `cobrado`) **no pasan a pagadas** (una cobrada sigue cobrada) hasta que un humano lo confirma en `/ingresos`. Si `monto` no coincide con la suma → `validacion`; si alguna clase ya tiene un pago por confirmar → `conflicto`. En ambos casos no escribe nada |
+| `registrar_pago` | `clase_ids` (1–50), `fecha` (no futura), `monto?` (verificación) | En una transacción crea el `pago` (`estado='confirmado'`) y el `ingreso` con fuente "Clases particulares", la fecha del pago y `origen='clases'`, también `confirmado`, en el ciclo del **mes siguiente a las clases** (las de octubre son ingreso del ciclo de noviembre, aunque se paguen en octubre; DEC-021). Si las clases son de meses distintos crea un pago e ingreso por ciclo (`data.pagos` / `data.ingresos`; `pago` / `ingreso` = el primero). Las clases (mismo alumno o hermanos de una misma familia, todas `dictada` y sin pagar: `pendiente` o `cobrado`) **pasan a pagadas**. Si `monto` no coincide con la suma → `validacion`; si alguna clase ya tiene un pago por confirmar → `conflicto`. En ambos casos no escribe nada |
 
 **`registrar_pago`** `{ "clase_ids": [12, 15], "fecha": "2026-10-16", "monto": 50000 }`
 
 ```json
 { "ok": true, "data": {
   "pago": { "id": 4, "alumno_id": 1, "alumno": "Cristóbal Mena", "fecha": "2026-10-16", "monto": 50000,
-            "estado": "pendiente", "ingreso_id": 31, "ciclo_financiero": "2026-11",
+            "estado": "confirmado", "ingreso_id": 31, "ciclo_financiero": "2026-11",
             "clases": [{ "id": 12, "fecha": "2026-10-01", "monto": 25000 }, { "id": 15, "fecha": "2026-10-08", "monto": 25000 }] },
   "ingreso": { "id": 31, "fecha": "2026-10-16", "ciclo_financiero": "2026-11", "fuente": "Clases particulares",
-               "monto": 50000, "nota": "Cristóbal Mena: 2026-10-01, 2026-10-08", "origen": "clases", "estado": "pendiente" },
-  "mensaje": "El pago quedó por confirmar en /ingresos. Las clases siguen sin pagarse hasta que se apruebe."
-}, "meta": { "por_confirmar": true } }
+               "monto": 50000, "nota": "Cristóbal Mena: 2026-10-01, 2026-10-08", "origen": "clases", "estado": "confirmado" },
+  "mensaje": "Pago registrado y clases pagadas. Está en /historial por si hay que deshacerlo."
+}, "meta": { "por_confirmar": false } }
 ```
 
 ### Tools de ingresos
@@ -388,10 +395,10 @@ curl -s -X POST https://tomas-gastos-app.venturanalytic.com/mcp \
 
 ```json
 { "ok": true, "data": {
-  "id": "3f6c…", "estado": "pendiente", "fecha": "2026-10-06", "motivo": "Sushi",
+  "id": "3f6c…", "estado": "confirmado", "fecha": "2026-10-06", "motivo": "Sushi",
   "monto": 23500, "usd": 0, "banco": "Edwards", "tipos": [], "contexto": "",
   "ciclo_financiero": "2026-10",
-  "mensaje": "Quedó en la bandeja (/bandeja) como pendiente, esperando aprobación humana. Todavía no está confirmado."
+  "mensaje": "Gasto registrado y confirmado. Quedó en /historial por si hay que corregirlo o deshacerlo."
 }, "meta": { "origen": "mcp", "tipos_descartados": [], "contexto_descartado": null } }
 ```
 
@@ -515,11 +522,10 @@ Los datos bancarios llegan indirectamente vía n8n. GAP: detalle de conexiones b
 - GAP: instancia n8n exacta y credenciales de workflows.
 - GAP: monitoreo de salud del webhook n8n.
 - GAP: `/mcp` no tiene rate limiting. Solo lo protege el Bearer, igual que `/api/ingesta`.
-- GAP: propuestas (DEC-030) — un cliente MCP puede llenar `/aprobaciones` de propuestas sin tope ni
-  limpieza: no hay límite por lote ni expiración, y las aprobadas o rechazadas se acumulan. El detalle
-  antes/después no oculta montos con el modo privacidad. Solo el presupuesto tiene guardia contra
-  cambios entre proponer y aprobar; las demás propuestas por campo se aplican sobre el dato vigente.
-  Renombrar o borrar un elemento de un catálogo no actualiza los gastos ya guardados. Cambiar el
+- GAP: cambios del MCP (DEC-031) — la IA escribe sin tope por llamada más allá de los límites de
+  cada acción (ej. 50 gastos), y una llamada de varias peticiones no es atómica (se corta en la que
+  falla; lo hecho se deshace en `/historial`). El historial no tiene retención ni oculta montos con el
+  modo privacidad. Renombrar o borrar un elemento de un catálogo no actualiza los gastos ya guardados. Cambiar el
   `dia_pago` o el saldo del fondo TC no valida contra los pagos pendientes. `deshacer_pago` solo
   encuentra un pago entre los últimos 500, y `borrar_abono` / `fondo_borrar_movimiento` entre los
   últimos 50 movimientos (lo mismo que muestran `/api/tarjeta/abonos` y `/api/tarjeta/fondo`).

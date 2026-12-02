@@ -195,31 +195,45 @@ viaje(id TEXT PK, nombre, emoji, fecha_desde TEXT YYYY-MM-DD, fecha_hasta TEXT Y
 - El sync n8n (`clave=gastos`) no toca `viaje_id`; `clave=gastos_manuales` lo reescribe desde el
   cliente como el resto de los campos. Tabla creada en `server/db/migrate-viajes.js`.
 
-### Propuestas de cambio (`propuesta`) — DEC-030
+### Historial de cambios (`cambio`, `cambio_fila`) — DEC-031
 
-Cambios que el MCP pide y una persona aprueba en `/aprobaciones`. Una fila = una petición a la API
-de la app; un `lote` agrupa las que salieron de una misma llamada. No toca ninguna otra tabla hasta
-que se aprueba.
+Todo lo que se escribe desde la UI, el MCP o el agente queda registrado para poder deshacerlo en
+`/historial`. Reemplaza a `propuesta` (DEC-030), que quedó sin uso: no se crea más ni se borra.
 
 ```sql
-propuesta(id BIGSERIAL PK, lote TEXT, accion TEXT,            -- ej. 'gastos.editar', 'tarjeta.pagar'
-          riesgo 'edicion'|'eliminacion'|'dinero', titulo TEXT,
-          detalle JSONB,      -- [{ campo, antes, despues }]; sin `despues` = dato que se elimina
-          peticion JSONB,     -- { metodo, ruta, body? } contra /api/*, de una lista blanca
-          guardia JSONB NULL, -- { ruta, huella }: si el dato cambió antes de aprobar, falla
-          estado 'pendiente'|'aprobada'|'rechazada'|'error', origen TEXT DEFAULT 'mcp', motivo TEXT,
-          resultado JSONB, error TEXT, created_at, resuelta_at)
+cambio(id BIGSERIAL PK,
+       grupo TEXT,                   -- junta operaciones de una misma acción (llamada MCP, turno del agente)
+       actor 'humano'|'ia', canal TEXT,  -- canal: web | mcp | agente
+       titulo TEXT NULL,             -- el que mandó la IA (respaldo; la UI titula desde las filas)
+       motivo TEXT NULL, metodo TEXT NULL, ruta TEXT NULL,  -- ej. PATCH /api/gastos/x, o TOOL crear_viaje
+       revierte_id BIGINT NULL FK cambio,     -- esta operación deshizo a esa
+       revertido_por BIGINT NULL FK cambio,   -- esta operación fue deshecha por esa
+       created_at)
+
+cambio_fila(id BIGSERIAL PK, cambio_id FK cambio ON DELETE CASCADE,
+            tabla TEXT, operacion 'INSERT'|'UPDATE'|'DELETE',
+            pk JSONB,                 -- clave primaria de la fila, ej. {"id": "abc"}
+            antes JSONB NULL, despues JSONB NULL)   -- to_jsonb de la fila completa
 ```
 
-- **Máquina de estados:** `pendiente` → `aprobada` | `rechazada`. Si al aprobar el endpoint falla,
-  pasa a `error` (con el motivo en `error`) y desde ahí se puede reintentar o rechazar. `aprobada` y
-  `rechazada` son finales. El contador del menú cuenta `pendiente` + `error`.
-- Aprobar toma la fila con un `UPDATE ... WHERE estado IN ('pendiente','error')` atómico: dos clics
-  no ejecutan la petición dos veces.
-- `peticion.ruta` se valida contra `ESCRITURAS_PERMITIDAS` (`server/propuestas.js`) al crear y al
-  aprobar. `guardia` se usa solo en el presupuesto (PUT del ciclo completo).
-- No hay FK con las entidades que modifica: el objetivo va dentro de `peticion.ruta`.
-- Tabla creada en `server/db/migrate-propuestas.js`.
+- **Quién escribe `cambio_fila`:** el trigger `cambio_historial` (función `cambio_registrar`) que
+  llevan **todas las tablas con PK del esquema `public`** salvo `cambio`, `cambio_fila`, `propuesta`,
+  `agente_conversaciones`, `agente_mensajes`, `passkey_credentials`, `webauthn_challenges` y
+  `auth_sessions`. Solo registra si la conexión tiene `app.cambio_id`, que pone
+  `registrarCambios()` (`server/historial.js`) sobre una conexión reservada; el resto (sync n8n,
+  ingesta, migraciones, psql) no deja rastro. Un `UPDATE` que solo cambia `updated_at` no se registra.
+  Una tabla nueva queda con historial sola al siguiente arranque.
+- **Deshacer** (`cambio_revertir(id)`, PL/pgSQL): fila por fila, de la última a la primera, con
+  reintento por orden de claves foráneas. `INSERT` → borra; `DELETE` → reinserta la fila guardada;
+  `UPDATE` → vuelve al valor anterior **solo los campos que esa operación cambió** (lo demás queda
+  como está). Lanza `HC001` (conflicto) si: un campo a restaurar cambió después; una fila creada o
+  borrada fue tocada después por otra operación vigente (`cambio_posterior`); o el deshacer
+  arrastraría en cascada filas que cambió otra operación posterior. Deshacer corre con su propio
+  `app.cambio_id`, así que queda como operación con `revierte_id` y se puede deshacer (= rehacer).
+- Una operación sin filas (una petición que falló o no cambió nada) se borra al terminar.
+- Sin retención: crece con el uso. GAP: definir una limpieza (ej. operaciones de más de un año).
+- Tablas, índices, trigger y funciones en `server/db/migrate-historial.js` (corre al final del
+  arranque, después de las demás migraciones).
 
 ### Catálogos
 
@@ -452,11 +466,10 @@ fuente_ingreso(id, nombre UNIQUE lower(nombre), tipo 'fijo'|'variable'|'fondos',
 ```
 
 **Vías de entrada y estado.** Las vías son manual (UI), agente (`chat`), MCP y pagos de clases; por
-mail todavía no. Lo que registra una IA (`chat`, `mcp`) nace `pendiente` y **no cuenta como ingreso
-real** (ni en el Dashboard, ni en `resumen_ingresos.real`) hasta que un humano lo aprueba en
-`/ingresos` (`POST /api/ingresos/:id/confirmar`); igual que los gastos del MCP en la bandeja.
-`manual` y `clases` (pago registrado desde la UI) nacen `confirmado`. Un pago de clases por MCP
-nace `pendiente` junto con su `pago` (ver más abajo).
+mail todavía no. Todas nacen `confirmado`, también lo que registra una IA (`chat`, `mcp`, DEC-031):
+la revisión es después, en `/historial`. `pendiente` (no cuenta como ingreso real hasta aprobarlo en
+`/ingresos`, `POST /api/ingresos/:id/confirmar`) queda para los que ya estaban por aprobar y para
+`registrarPago` con `porConfirmar`, que hoy no usa ningún canal.
 
 **Catálogo `fuente_ingreso`.** `ingreso.fuente` y `presupuesto_ingreso.fuente` siguen siendo texto
 (sin FK, para no romper el historial) con el nombre canónico del catálogo; el dominio valida contra
@@ -568,7 +581,7 @@ clase_import_descartada(notion_id PK, eliminada_at)  -- clases importadas que se
   3. se insertan las filas de `pago_clase`;
   4. las clases pasan a `cobro='pagado'`.
   Si algo falla no queda nada escrito. `pago_clase.clase_id UNIQUE` impide pagar una clase dos veces.
-- **Pago por confirmar (MCP, DEC-020):** `registrar_pago` del MCP pasa `porConfirmar`: el `pago` y
+- **Pago por confirmar (DEC-020; desde DEC-031 el MCP ya no lo usa):** con `porConfirmar` el `pago` y
   su `ingreso` nacen `pendiente`, se insertan los `pago_clase` y las clases **no cambian de cobro**
   (una `cobrado` sigue cobrada; siguen en la deuda, que muestra `por_confirmar`). Mientras tanto
   esas clases no se pueden volver a pagar, cancelar, eliminar ni marcar el cobro (conflicto). Un
@@ -761,9 +774,9 @@ GAP: no hay Row Level Security. App de usuario único con auth por passkey/sesi�
   mecanismo de revisión equivalente. `crear_reserva` no acepta un `grupo`/`subcategoria` fuera
   del catálogo (`validarVinculadoContraCatalogo`). El agente no crea `presupuesto_fondo` ni
   borra reservas (solo `activa=false`).
-- Ingresos (DEC-020): nada que registre una IA (agente o MCP) cuenta como ingreso real sin
-  aprobación humana: nace `estado='pendiente'`. No hay tool MCP que apruebe, edite ni borre
-  ingresos, ni que confirme o deshaga pagos. Una fuente automática (Clases particulares) solo se
+- Ingresos (DEC-020, DEC-031): lo que registra una IA (agente o MCP) nace `confirmado` y queda en
+  `/historial` para deshacerlo. Editar o borrar ingresos y deshacer pagos es con `cambiar_ingresos` /
+  `cambiar_clases`. Una fuente automática (Clases particulares) solo se
   alimenta con pagos de clases. El Dashboard usa el ingreso **confirmado**, no el previsto.
 - Clases particulares: un pago solo cubre clases `dictada` + `pendiente` de un mismo alumno o de
   hermanos de una misma familia, por la suma exacta, y crea su `ingreso` en la misma transacción. Las tools MCP de clases no borran

@@ -1,20 +1,21 @@
-// Tools MCP de propuestas (DEC-030): 8 `proponer_cambio_*` (una por dominio), `listar_propuestas` y
-// `consultar`.
+// Tools MCP de escritura por dominio (DEC-031): 8 `cambiar_*` (una por dominio), `ver_historial`
+// y `consultar`.
 //
-// El MCP ya no se limita a crear: puede pedir editar, renombrar, eliminar o mover plata, pero
-// ninguna de esas tools ejecuta nada. Cada una arma una petición a la API de la app y la deja en
-// /aprobaciones como propuesta pendiente (con el antes y el después). Una persona la aprueba o la
-// rechaza ahí y recién al aprobar se ejecuta, por el mismo endpoint que usa la UI. Este servidor no
-// tiene ninguna tool para aprobar, así que el humano en el medio no se puede saltar.
+// Antes (DEC-030) estas tools solo proponían y una persona aprobaba en /aprobaciones. Ahora hacen el
+// cambio enseguida, por el mismo endpoint que usa la UI (llamada interna, con sus validaciones y
+// efectos colaterales), y cada petición queda en /historial como hecha por la IA, con el antes y el
+// después de cada fila. Si la IA se equivoca, la persona lo deshace ahí con un botón: una operación
+// suelta o el grupo entero de la llamada.
 //
 // `consultar` completa la lectura: expone lo que la UI muestra y el resto de las tools no (tarjetas,
 // fondos, FGP, reservas, catálogos con sus ids, reglas, duplicados, pagos de clases, presupuesto
 // completo). Solo GET, sobre una lista fija de rutas.
 
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ErrorTool } from './errores.js'
-import { DOMINIOS_PROPUESTAS } from './acciones.js'
-import { crearPropuestas, listarPropuestas } from '../propuestas.js'
+import { DOMINIOS_CAMBIOS, escrituraPermitida } from './acciones.js'
+import { listarHistorial } from '../historial.js'
 import { llamarInterno } from '../internas.js'
 import { obtenerClase } from '../clases/clases.js'
 
@@ -26,28 +27,33 @@ function mensajeZod(error) {
     .join('; ')
 }
 
-// ─── proponer_cambio_* ───────────────────────────────────────────────────────
+function mensajeDeError(r) {
+  return r.json?.error || r.json?.message || (r.texto ? r.texto.slice(0, 200) : `Error ${r.status}`)
+}
+
+// ─── cambiar_* ───────────────────────────────────────────────────────────────
 
 function toolDeDominio(dominio) {
   const nombres = Object.keys(dominio.acciones)
-  const prefijo = dominio.tool.replace('proponer_cambio_', '')
+  const prefijo = dominio.tool.replace('cambiar_', '')
   return {
     name: dominio.tool,
     description: [
-      `PROPONE (no ejecuta) un cambio en: ${dominio.resumen}.`,
-      'La propuesta queda en la cola "Por aprobar" de la app (/aprobaciones), con el antes y el después, y no pasa',
-      'nada hasta que una persona la apruebe; también puede rechazarla. No digas que el cambio ya se hizo: decí que',
-      'quedó propuesto y esperando aprobación. Para encontrar ids y nombres exactos usá `consultar` y las tools de',
-      'lectura. `motivo` (opcional) es por qué lo proponés y lo ve quien aprueba.',
-      'Si el dato cambia entre que lo proponés y se aprueba (ej. el presupuesto), la propuesta falla al aprobar.',
+      `Hace un cambio en: ${dominio.resumen}.`,
+      'El cambio se aplica al tiro, por el mismo camino que la app, y queda en el historial (/historial) como hecho',
+      'por la IA, con el antes y el después: la persona lo puede deshacer ahí. Cuando termines, decí qué cambiaste.',
+      'Si una acción arma varias operaciones (ej. eliminar varios gastos) se hacen en orden y se corta en la primera',
+      'que falle: la respuesta dice cuáles quedaron hechas. Para encontrar ids y nombres exactos usá `consultar` y',
+      'las tools de lectura. `motivo` (opcional) es por qué lo hacés y se ve en el historial.',
       'Acciones y su `datos`:',
       ...nombres.map(n => `- ${n}: ${dominio.acciones[n].doc}`),
     ].join('\n'),
-    annotations: { title: dominio.titulo, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { title: dominio.titulo, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    escribeSola: true,
     schema: z.strictObject({
-      accion: z.enum(nombres).describe('Qué cambio proponer (ver la lista en la descripción)'),
+      accion: z.enum(nombres).describe('Qué cambio hacer (ver la lista en la descripción)'),
       datos: z.record(z.string(), z.unknown()).describe('Parámetros de la acción, según la descripción'),
-      motivo: z.string().trim().max(300).optional().describe('Por qué lo proponés (lo ve quien aprueba)'),
+      motivo: z.string().trim().max(300).optional().describe('Por qué lo hacés (se ve en el historial)'),
     }),
     async handler(input, deps) {
       const accion = dominio.acciones[input.accion]
@@ -66,53 +72,67 @@ function toolDeDominio(dominio) {
         ahora: deps.ahora,
       }
       const items = await accion.preparar(parsed.data, ctx)
+      for (const { peticion } of items) {
+        if (!escrituraPermitida(peticion?.metodo, peticion?.ruta)) throw validacion(`Petición no permitida: ${peticion?.metodo} ${peticion?.ruta}`)
+      }
 
-      const creadas = await deps.crearPropuestas(
-        items.map(i => ({
-          accion: `${prefijo}.${input.accion}`,
-          riesgo: i.riesgo ?? accion.riesgo,
-          titulo: i.titulo,
-          detalle: i.detalle,
-          peticion: i.peticion,
-          guardia: i.guardia,
-        })),
-        { origen: 'mcp', motivo: input.motivo },
-      )
-      if (creadas.error) throw validacion(creadas.error)
+      // Una llamada = un grupo en el historial: se puede deshacer entera o de a una operación.
+      const grupo = randomUUID()
+      const hechas = []
+      let fallo = null
+      for (const item of items) {
+        const r = await deps.escribirInterno({
+          ...item.peticion,
+          autor: { actor: 'ia', canal: 'mcp', grupo, titulo: item.titulo, motivo: input.motivo },
+        })
+        if (!r.ok) {
+          fallo = { titulo: item.titulo, error: mensajeDeError(r) }
+          break
+        }
+        hechas.push({ titulo: item.titulo, detalle: item.detalle ?? [] })
+      }
+      if (fallo && hechas.length === 0) {
+        throw new ErrorTool(fallo.error && /no encontrad|no existe/i.test(fallo.error) ? 'no_encontrado' : 'validacion', `${fallo.titulo}: ${fallo.error}`)
+      }
+      const sinHacer = items.slice(hechas.length + (fallo ? 1 : 0)).map(i => i.titulo)
       return {
         data: {
-          lote: creadas.lote,
-          estado: 'pendiente',
-          propuestas: creadas.propuestas.map(p => ({ id: p.id, riesgo: p.riesgo, titulo: p.titulo })),
-          mensaje: 'Quedó propuesto en /aprobaciones, esperando aprobación humana. Todavía no se hizo ningún cambio.',
+          accion: `${prefijo}.${input.accion}`,
+          grupo,
+          hechas,
+          ...(fallo && { fallo, sin_hacer: sinHacer }),
+          mensaje: fallo
+            ? `Se hicieron ${hechas.length} de ${items.length}; falló "${fallo.titulo}" y el resto no se intentó. Lo hecho está en /historial y se puede deshacer.`
+            : 'Hecho. Quedó en /historial (como cambio de la IA) y se puede deshacer desde ahí.',
         },
-        meta: { origen: 'mcp', cantidad: creadas.propuestas.length },
+        meta: { origen: 'mcp', cantidad: hechas.length },
       }
     },
   }
 }
 
-// ─── listar_propuestas ───────────────────────────────────────────────────────
+// ─── ver_historial ───────────────────────────────────────────────────────────
 
-const listarPropuestasTool = {
-  name: 'listar_propuestas',
+const verHistorialTool = {
+  name: 'ver_historial',
   description: [
-    'Lista las propuestas de cambio hechas con proponer_cambio_*: por defecto las que esperan aprobación y las que',
-    'fallaron al aprobarse (con el motivo del error). Con `estado` filtrás por pendiente, aprobada, rechazada o error.',
-    'Usala para saber qué quedó pendiente antes de proponer algo repetido, o si una propuesta se aprobó o rechazó.',
-    'Solo lectura: no hay tool para aprobar ni rechazar, eso lo hace una persona en la app.',
+    'Lista los últimos cambios hechos en la app, por personas o por la IA (este MCP y el agente del chat), con',
+    'qué cambió en cada fila. Con `actor` filtrás ia o humano. Usala para revisar lo que ya hiciste antes de',
+    'repetir un cambio, o para ver si la persona deshizo algo (revertido_por). Solo lectura: deshacer lo hace la',
+    'persona en /historial.',
   ].join(' '),
-  annotations: { title: 'Listar propuestas', readOnlyHint: true, openWorldHint: false },
+  annotations: { title: 'Ver historial de cambios', readOnlyHint: true, openWorldHint: false },
   schema: z.strictObject({
-    estado: z.enum(['pendiente', 'aprobada', 'rechazada', 'error']).optional(),
-    limite: z.number().int().min(1).max(100).default(30),
+    actor: z.enum(['ia', 'humano']).optional(),
+    limite: z.number().int().min(1).max(100).default(20),
   }),
   async handler(input, deps) {
-    const r = await deps.listarPropuestas({ estado: input.estado, limite: input.limite })
+    const r = await deps.listarHistorial({ actor: input.actor, limite: input.limite })
     if (r.error) throw validacion(r.error)
-    const filas = r.propuestas.map(p => ({
-      id: p.id, lote: p.lote, accion: p.accion, riesgo: p.riesgo, titulo: p.titulo, estado: p.estado,
-      motivo: p.motivo, error: p.error, creada: p.created_at, resuelta: p.resuelta_at,
+    const filas = r.cambios.map(c => ({
+      id: c.id, grupo: c.grupo, actor: c.actor, canal: c.canal, titulo: c.titulo, motivo: c.motivo,
+      fecha: c.created_at, revertido_por: c.revertido_por, revierte_id: c.revierte_id,
+      detalle: c.detalle.slice(0, 10).map(d => ({ operacion: d.operacion, entidad: d.entidad, nombre: d.nombre, campos: d.campos })),
     }))
     return { data: filas, meta: { total: filas.length } }
   },
@@ -185,7 +205,7 @@ const consultarTool = {
   name: 'consultar',
   description: [
     'Lee datos de la app que las otras tools de lectura no cubren, sobre todo para encontrar los ids y nombres',
-    'exactos que piden las tools proponer_cambio_*. Solo lectura. Recursos (`recurso`):',
+    'exactos que piden las tools cambiar_*. Solo lectura. Recursos (`recurso`):',
     ...Object.entries(RECURSOS).map(([n, r]) => `- ${n}: ${r.doc}`),
     `Las listas largas se cortan a ${LIMITE_FILAS} filas (meta.cortado lo indica).`,
   ].join('\n'),
@@ -209,15 +229,15 @@ const consultarTool = {
   },
 }
 
-export const TOOLS_PROPUESTAS = [
-  ...DOMINIOS_PROPUESTAS.map(toolDeDominio),
-  listarPropuestasTool,
+export const TOOLS_CAMBIOS = [
+  ...DOMINIOS_CAMBIOS.map(toolDeDominio),
+  verHistorialTool,
   consultarTool,
 ]
 
-export const depsPropuestas = {
-  crearPropuestas: (items, opciones) => crearPropuestas(items, opciones),
-  listarPropuestas: (filtros) => listarPropuestas(filtros),
+export const depsCambios = {
+  escribirInterno: ({ metodo, ruta, body, autor }) => llamarInterno({ metodo, ruta, body, autor }),
+  listarHistorial: (filtros) => listarHistorial(filtros),
   leerInterno: (ruta) => llamarInterno({ metodo: 'GET', ruta }),
   obtenerClase: (id) => obtenerClase(id),
 }

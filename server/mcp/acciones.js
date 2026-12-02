@@ -1,18 +1,17 @@
-// Acciones que el MCP puede PROPONER (DEC-030). Cada una describe un cambio que hoy solo hace una
-// persona desde la UI —editar, renombrar, eliminar, mover plata— y lo traduce a una petición a la
-// API de la app. Nada se ejecuta acá: `preparar` lee el estado actual (para mostrar el antes y el
-// después), valida contra los catálogos y devuelve las propuestas a guardar. Al aprobarlas en
-// /aprobaciones la petición corre por el mismo endpoint que usa la UI, con sus validaciones.
+// Acciones de escritura del MCP (DEC-031, antes propuestas de DEC-030). Cada una describe un cambio
+// que también hace una persona desde la UI —editar, renombrar, eliminar, mover plata— y lo traduce a
+// peticiones a la API de la app. `preparar` no escribe: lee el estado actual, valida contra los
+// catálogos y devuelve las peticiones; toolsCambios.js las ejecuta enseguida por el mismo endpoint
+// que usa la UI (con sus validaciones) y cada una queda en /historial, donde se puede deshacer.
 //
 // Forma de una acción: { riesgo, doc, schema (Zod de `datos`), preparar(datos, ctx) → items }, con
-// items = [{ riesgo?, titulo, detalle, peticion: { metodo, ruta, body? }, guardia? }].
+// items = [{ riesgo?, titulo, detalle, peticion: { metodo, ruta, body? } }].
 // `ctx` = { leer(ruta) → JSON de un GET interno, obtenerGasto, obtenerClase, cargarCatalogos, listarViajes,
 // ahora() }.
 
 import { z } from 'zod'
 import { ErrorTool } from './errores.js'
 import { buscarViajePorTexto } from '../viajes.js'
-import { huellaDe } from '../propuestas.js'
 import { obtenerCicloActual, obtenerCicloFinanciero } from '../../src/utils/ciclos.js'
 
 const enc = encodeURIComponent
@@ -40,7 +39,7 @@ function diff(antes, despues) {
     .filter(f => !(vacio(f.antes) && vacio(f.despues)) && JSON.stringify(f.antes) !== JSON.stringify(f.despues))
 }
 
-// Una edición que deja todo igual no merece una aprobación: se rechaza al proponer.
+// Una edición que deja todo igual no hace nada: se rechaza antes de escribir.
 function exigirCambio(detalle) {
   if (detalle.length === 0) throw validacion('Esos valores ya son los actuales: no hay nada que cambiar')
   return detalle
@@ -136,7 +135,7 @@ const gastosAcciones = {
   },
   confirmar: {
     riesgo: 'edicion',
-    doc: '{ ids: string[] (1–50) } — pasa gastos pendientes de la bandeja a confirmados (una propuesta por gasto). Los que ya están confirmados se omiten.',
+    doc: '{ ids: string[] (1–50) } — pasa gastos pendientes de la bandeja a confirmados (una operación por gasto). Los que ya están confirmados se omiten.',
     schema: z.strictObject({ ids: idsGasto }),
     async preparar({ ids }, ctx) {
       const items = []
@@ -156,7 +155,7 @@ const gastosAcciones = {
   },
   eliminar: {
     riesgo: 'eliminacion',
-    doc: '{ ids: string[] (1–50) } — borra gastos (una propuesta por gasto). Se borra de verdad al aprobar.',
+    doc: '{ ids: string[] (1–50) } — borra gastos (una operación por gasto).',
     schema: z.strictObject({ ids: idsGasto }),
     async preparar({ ids }, ctx) {
       const items = []
@@ -457,7 +456,7 @@ const clasesAcciones = {
 const presupuestoAcciones = {
   editar: {
     riesgo: 'edicion',
-    doc: '{ ciclo: YYYY-MM, categorias?: [{ grupo, subcategoria, previsto?, fgp?, quitar? }], ingresos?: [{ fuente, monto }], fondos?: [{ nombre, previsto_aportar?, objetivo?, estado?: "activo"|"cerrado", fecha_meta?, emoji? }] } — cambia montos previstos del presupuesto de un ciclo que ya existe. `quitar: true` borra la subcategoría. Si el presupuesto cambia antes de aprobar, la propuesta falla y hay que pedirla de nuevo.',
+    doc: '{ ciclo: YYYY-MM, categorias?: [{ grupo, subcategoria, previsto?, fgp?, quitar? }], ingresos?: [{ fuente, monto }], fondos?: [{ nombre, previsto_aportar?, objetivo?, estado?: "activo"|"cerrado", fecha_meta?, emoji? }] } — cambia montos previstos del presupuesto de un ciclo que ya existe. `quitar: true` borra la subcategoría.',
     schema: z.strictObject({
       ciclo: cicloSchema,
       categorias: z.array(z.strictObject({
@@ -517,7 +516,6 @@ const presupuestoAcciones = {
         titulo: `Editar presupuesto ${ciclo} (${detalle.length} cambio${detalle.length === 1 ? '' : 's'})`,
         detalle,
         peticion: peticion('PUT', ruta, nuevo),
-        guardia: { ruta, huella: huellaDe(actual) },
       }]
     },
   },
@@ -957,54 +955,115 @@ const tarjetaAcciones = {
   },
 }
 
-// Una herramienta MCP por dominio; `acciones` es lo que el modelo puede pedir en cada una.
-export const DOMINIOS_PROPUESTAS = [
+// Una herramienta MCP por dominio; `acciones` es lo que el modelo puede hacer en cada una.
+export const DOMINIOS_CAMBIOS = [
   {
-    tool: 'proponer_cambio_gastos',
-    titulo: 'Proponer cambio en gastos',
+    tool: 'cambiar_gastos',
+    titulo: 'Cambiar gastos',
     resumen: 'editar un gasto, confirmarlo, eliminarlo o marcar dos como "no es duplicado"',
     acciones: gastosAcciones,
   },
   {
-    tool: 'proponer_cambio_viajes',
-    titulo: 'Proponer cambio en viajes',
+    tool: 'cambiar_viajes',
+    titulo: 'Cambiar viajes',
     resumen: 'editar o renombrar un viaje, eliminarlo, o asignar y quitar gastos de un viaje',
     acciones: viajesAcciones,
   },
   {
-    tool: 'proponer_cambio_ingresos',
-    titulo: 'Proponer cambio en ingresos',
+    tool: 'cambiar_ingresos',
+    titulo: 'Cambiar ingresos',
     resumen: 'editar o eliminar un ingreso, y crear o editar fuentes de ingreso',
     acciones: ingresosAcciones,
   },
   {
-    tool: 'proponer_cambio_clases',
-    titulo: 'Proponer cambio en clases particulares',
+    tool: 'cambiar_clases',
+    titulo: 'Cambiar clases particulares',
     resumen: 'editar alumnos, gestionar familias, eliminar una clase o deshacer un pago de clases',
     acciones: clasesAcciones,
   },
   {
-    tool: 'proponer_cambio_presupuesto',
-    titulo: 'Proponer cambio en el presupuesto',
+    tool: 'cambiar_presupuesto',
+    titulo: 'Cambiar el presupuesto',
     resumen: 'editar los montos previstos de un ciclo o copiar el del ciclo anterior',
     acciones: presupuestoAcciones,
   },
   {
-    tool: 'proponer_cambio_configuracion',
-    titulo: 'Proponer cambio en la configuración',
+    tool: 'cambiar_configuracion',
+    titulo: 'Cambiar la configuración',
     resumen: 'catálogos (grupos, subcategorías, tipos, bancos, contextos), reglas de mapeo y memoria de comercios',
     acciones: configuracionAcciones,
   },
   {
-    tool: 'proponer_cambio_fondos',
-    titulo: 'Proponer cambio en fondos y reservas',
+    tool: 'cambiar_fondos',
+    titulo: 'Cambiar fondos y reservas',
     resumen: 'reservas de ahorro externas, aportes a fondos de ahorro y movimientos del Fondo Gastos Previstos (FGP)',
     acciones: fondosAcciones,
   },
   {
-    tool: 'proponer_cambio_tarjeta',
-    titulo: 'Proponer cambio en tarjetas',
+    tool: 'cambiar_tarjeta',
+    titulo: 'Cambiar tarjetas',
     resumen: 'pagar movimientos de Edwards/BICE, abonos, fondo TC y días de cierre y pago',
     acciones: tarjetaAcciones,
   },
 ]
+
+// ─── Rutas permitidas ────────────────────────────────────────────────────────
+
+const SEG = '[^/?#]+'
+const re = (patron) => new RegExp(`^${patron}$`)
+
+// Lista blanca de lo que una acción de escritura del MCP puede ejecutar (defensa extra: las
+// peticiones las arma `preparar`, no el modelo). Deja afuera a propósito: auth, ingesta, el
+// historial, aprobar/descartar ingresos, confirmar pagos de clases (siguen siendo actos humanos) y
+// las altas ya confirmadas de ingresos o gastos (para eso están registrar_ingreso y crear_gasto, que
+// nacen pendientes).
+export const ESCRITURAS_PERMITIDAS = [
+  ['PATCH', re(`/api/gastos/${SEG}`)],
+  ['DELETE', re(`/api/gastos/${SEG}`)],
+  ['POST', re('/api/gastos/duplicados/excluir')],
+  ['PATCH', re(`/api/ingresos/${SEG}`)],
+  ['DELETE', re(`/api/ingresos/${SEG}`)],
+  ['POST', re('/api/ingresos/fuentes')],
+  ['PATCH', re(`/api/ingresos/fuentes/${SEG}`)],
+  ['PATCH', re(`/api/viajes/${SEG}`)],
+  ['DELETE', re(`/api/viajes/${SEG}`)],
+  ['POST', re(`/api/viajes/${SEG}/asignar`)],
+  ['POST', re('/api/viajes/desasignar')],
+  ['PATCH', re(`/api/clases/alumnos/${SEG}`)],
+  ['POST', re('/api/clases/familias')],
+  ['PATCH', re(`/api/clases/familias/${SEG}`)],
+  ['DELETE', re(`/api/clases/familias/${SEG}`)],
+  ['DELETE', re(`/api/clases/${SEG}`)],
+  ['DELETE', re(`/api/clases/pagos/${SEG}`)],
+  ['PUT', re(`/api/presupuesto/${SEG}`)],
+  ['POST', re(`/api/presupuesto/${SEG}/copiar-anterior`)],
+  ['POST', re(`/api/catalogos/${SEG}`)],
+  ['PUT', re(`/api/catalogos/${SEG}/${SEG}`)],
+  ['DELETE', re(`/api/catalogos/${SEG}/${SEG}`)],
+  ['POST', re('/api/reglas-mapeo')],
+  ['PUT', re(`/api/reglas-mapeo/${SEG}`)],
+  ['DELETE', re(`/api/reglas-mapeo/${SEG}`)],
+  ['DELETE', re(`/api/comercios/${SEG}`)],
+  ['POST', re('/api/reservas')],
+  ['PATCH', re(`/api/reservas/${SEG}`)],
+  ['POST', re(`/api/reservas/${SEG}/saldos`)],
+  ['POST', re(`/api/fondos-ahorro/${SEG}/movimientos`)],
+  ['PUT', re(`/api/tarjeta/ciclos/${SEG}`)],
+  ['POST', re('/api/tarjeta/fondo/aportes')],
+  ['POST', re('/api/tarjeta/fondo/retiros')],
+  ['PUT', re('/api/tarjeta/fondo/saldo')],
+  ['DELETE', re(`/api/tarjeta/fondo/movimientos/${SEG}`)],
+  ['POST', re('/api/tarjeta/abonos')],
+  ['DELETE', re(`/api/tarjeta/abonos/${SEG}`)],
+  ['POST', re('/api/tarjeta/pagar')],
+  ['POST', re('/api/fgp/movimientos')],
+  ['DELETE', re(`/api/fgp/movimientos/${SEG}`)],
+  ['POST', re('/api/fgp/traspasos')],
+  ['PUT', re('/api/fgp/standby')],
+]
+
+export function escrituraPermitida(metodo, ruta) {
+  return typeof ruta === 'string'
+    && !ruta.includes('..')
+    && ESCRITURAS_PERMITIDAS.some(([m, patron]) => m === metodo && patron.test(ruta))
+}

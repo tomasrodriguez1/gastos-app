@@ -53,19 +53,24 @@
       acceso directo al servidor, tiene expiración, y debe desetearse tras usarla.
 - [ ] GAP: sin auditoría de acciones.
 
-## Propuestas de cambio del MCP (DEC-030)
+## Historial de cambios y escrituras de la IA (DEC-031)
 
-- [ ] El MCP no tiene ninguna tool que apruebe, rechace o ejecute: solo crea propuestas `pendiente`.
-- [ ] `/api/propuestas/*` está detrás del gate global; `MCP_TOKEN` no autentica ahí.
-- [ ] `ESCRITURAS_PERMITIDAS` es una lista blanca de método + ruta (sin query, sin `..`, sin barras extra),
-      validada al crear y otra vez al aprobar. No incluye `/api/auth/*`, `/api/ingesta`, `/api/propuestas`,
-      aprobar/descartar ingresos, confirmar pagos de clases ni altas ya confirmadas.
-- [ ] Las llamadas internas (`server/internas.js`) se reconocen por un `Request` registrado en un `WeakSet`
-      del proceso, no por un header ni un token: una petición externa idéntica sigue pasando por el gate.
-- [ ] Aprobar toma la propuesta con un `UPDATE` atómico, así que un doble clic no ejecuta dos veces.
-- [ ] El error guardado de una propuesta fallida es el del endpoint (`error` o `message`), nunca el stack ni
-      una excepción interna (esas se reemplazan por un mensaje genérico).
-- [ ] GAP: sin límite por lote ni expiración de propuestas, y sin auditoría de quién aprobó.
+- [ ] El MCP y el agente escriben directo, pero toda escritura queda en `cambio` / `cambio_fila` con
+      actor `ia`; el MCP no tiene ninguna tool para deshacer ni para tocar el historial.
+- [ ] `/api/historial/*` está detrás del gate global; `MCP_TOKEN` no autentica ahí.
+- [ ] `ESCRITURAS_PERMITIDAS` (`server/mcp/acciones.js`) es una lista blanca de método + ruta (sin query,
+      sin `..`), validada antes de ejecutar cada `cambiar_*`. No incluye `/api/auth/*`, `/api/ingesta`,
+      `/api/historial`, aprobar/descartar ingresos, confirmar pagos de clases ni altas ya confirmadas.
+- [ ] Las llamadas internas (`server/internas.js`) se reconocen por un `Request` registrado en un `WeakMap`
+      del proceso, no por un header ni un token: una petición externa idéntica sigue pasando por el gate
+      y queda como `humano`. El autor (`ia`) solo lo pone el código del servidor.
+- [ ] `app.cambio_id` se pone a nivel de sesión en una conexión reservada y se limpia antes de devolverla
+      al pool (`registrarCambios`, en `finally`). Si la limpieza falla se loguea.
+      GAP: en ese caso la conexión vuelve al pool marcada y podría atribuir escrituras ajenas a esa
+      operación hasta que se recicle.
+- [ ] El historial guarda la fila completa (`to_jsonb`) de todas las tablas de negocio; no incluye
+      `passkey_credentials`, `webauthn_challenges`, `auth_sessions` ni el chat del agente.
+- [ ] GAP: sin retención del historial ni ocultamiento de montos con el modo privacidad.
 
 ## Base de datos
 

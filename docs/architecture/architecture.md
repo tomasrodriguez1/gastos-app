@@ -45,7 +45,7 @@ Ninguno. Sync n8n disparado manualmente desde UI.
 | Servicio | Dirección | Propósito |
 |----------|-----------|-----------|
 | n8n | Cliente → webhook externo | Importar gastos bancarios |
-| Cliente MCP (agente externo) | Agente → `POST /mcp` (Bearer `MCP_TOKEN`) | Consultas de gastos, creación de gastos pendientes y gestión de clases particulares (agendar, cambiar estado, registrar pagos; DEC-019) y registro de ingresos. Ninguna escritura queda confirmada: gastos, ingresos y pagos de clases quedan pendientes para aprobación humana (DEC-020), y editar, renombrar, eliminar o mover plata se hace con `proponer_cambio_*`, que deja una propuesta en `/aprobaciones` que una persona aprueba (DEC-030) |
+| Cliente MCP (agente externo) | Agente → `POST /mcp` (Bearer `MCP_TOKEN`) | Consultas de gastos, creación de gastos y gestión de clases particulares (agendar, cambiar estado, registrar pagos; DEC-019) y registro de ingresos. Lo que crea (gastos, ingresos, pagos de clases) nace confirmado; editar, renombrar, eliminar o mover plata se hace con `cambiar_*`, que ejecuta al tiro. Todo lo que escribe la IA queda en `/historial` y se puede deshacer (DEC-031) |
 | Railway | Deploy | Hosting API + frontend estático |
 | PostgreSQL (Railway) | Servidor → DB | Persistencia |
 

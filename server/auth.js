@@ -172,7 +172,7 @@ export function rateLimited(c, key, opts) {
  */
 export function createAuthMiddleware(accessToken) {
   return async (c, next) => {
-    // Llamada de la app a sí misma (aprobar una propuesta, lecturas del MCP): ver server/internas.js.
+    // Llamada de la app a sí misma (escrituras y lecturas del MCP): ver server/internas.js.
     if (esSolicitudInterna(c.req.raw)) return next()
     const path = new URL(c.req.url).pathname
     if (path.startsWith('/api/auth/') || path.startsWith('/api/ingesta')) return next()

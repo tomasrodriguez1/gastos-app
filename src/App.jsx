@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import { Sidebar } from './components/shared/Header'
 import { DashboardPage } from './pages/DashboardPage'
 import { CashflowPage } from './pages/CashflowPage'
@@ -12,7 +12,7 @@ import { TarjetaPage } from './pages/TarjetaPage'
 import { FondosPage } from './pages/FondosPage'
 import { ClasesPage } from './pages/ClasesPage'
 import { IngresosPage } from './pages/IngresosPage'
-import { PropuestasPage } from './pages/PropuestasPage'
+import { HistorialPage } from './pages/HistorialPage'
 import { ClasesAnalisisPage } from './pages/ClasesAnalisisPage'
 import { PasskeysPage } from './pages/PasskeysPage'
 import { ViajesPage } from './pages/ViajesPage'
@@ -253,7 +253,8 @@ export default function App() {
               path="/viajes"
               element={<ViajesPage {...sharedProps} gastos={todoLosGastos} />}
             />
-            <Route path="/aprobaciones" element={<PropuestasPage onRefetchGastos={refetchGastos} />} />
+            <Route path="/historial" element={<HistorialPage onRefetchGastos={refetchGastos} />} />
+            <Route path="/aprobaciones" element={<Navigate to="/historial" replace />} />
             <Route path="/ingresos" element={<IngresosPage ciclos={ciclos} obtenerPresupuesto={obtenerCiclo} reconciliacion={reconciliacion} vencimientos={vencimientosTarjeta} />} />
             <Route path="/clases" element={<ClasesPage ciclos={ciclos} />} />
             <Route path="/clases/analisis" element={<ClasesAnalisisPage />} />

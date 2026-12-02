@@ -1,9 +1,9 @@
 // Tools MCP de ingresos (DEC-020). Mismas convenciones que tools.js: Zod estricto, sin SQL
 // (delegan en server/ingresos.js y server/ingresosCiclo.js vía deps), errores con ErrorTool.
 //
-// registrar_ingreso es una escritura "con humano en el loop", igual que crear_gasto: el ingreso
-// nace estado='pendiente' (origen 'mcp') y no cuenta como ingreso real hasta que alguien lo
-// aprueba en /ingresos. No hay tool para aprobar, editar ni borrar ingresos.
+// registrar_ingreso deja el ingreso confirmado (origen 'mcp'), igual que crear_gasto con los
+// gastos: la revisión es después, en /historial, donde se deshace si estaba mal (DEC-031). Editar o
+// borrar un ingreso es con cambiar_ingresos.
 
 import { z } from 'zod'
 import { ErrorTool } from './errores.js'
@@ -21,20 +21,19 @@ const NOTA_INGRESOS =
 const registrarIngreso = {
   name: 'registrar_ingreso',
   description: [
-    'Registra UN ingreso real y lo deja PENDIENTE de aprobación humana en /ingresos, igual que',
-    'crear_gasto con los gastos: NO cuenta como ingreso hasta que una persona lo apruebe. No digas',
-    'que quedó confirmado.',
+    'Registra UN ingreso real y lo deja CONFIRMADO: cuenta como ingreso al tiro. Queda en el',
+    'historial de la app (/historial), donde la persona lo puede deshacer si estaba mal.',
     'Usala cuando el usuario pide anotar plata que le llegó (sueldo, mesada, un proyecto, o plata',
     'sacada de un fondo). `fuente` tiene que ser del catálogo (resumen_ingresos las lista; sin',
     'distinguir mayúsculas): Sueldo Zalantos, Proyectos propios, Mesada, Otros o Uso de fondos',
     '(con `fondo` = de qué fondo sacó). Clases particulares NO se registra acá: es un pago de clases',
-    '(registrar_pago). No sirve para editar, aprobar ni borrar ingresos.',
+    '(registrar_pago). Para editar o borrar un ingreso usá cambiar_ingresos.',
     'Fecha YYYY-MM-DD, no futura. Si ya hay uno parecido (misma fuente, monto ±10 % y fecha ±5 días)',
     'NO inserta y devuelve code "duplicado" con los candidatos: mostralos y reintentá con',
     'ignorar_duplicado=true solo si el usuario confirma que es otro ingreso.',
     NOTA_INGRESOS,
   ].join(' '),
-  annotations: { title: 'Registrar ingreso pendiente', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  annotations: { title: 'Registrar ingreso', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   schema: z.strictObject({
     fuente: z.string().trim().min(1).describe('Fuente del catálogo, ej. "Mesada"'),
     monto: z.number().int('en pesos chilenos: entero').positive().describe('Monto en CLP'),
@@ -71,7 +70,7 @@ const registrarIngreso = {
     return {
       data: {
         ...r.ingreso,
-        mensaje: 'Quedó pendiente de aprobación en /ingresos. Todavía no cuenta como ingreso real.',
+        mensaje: 'Ingreso registrado y confirmado. Quedó en /historial por si hay que deshacerlo.',
       },
       meta: { origen: 'mcp' },
     }

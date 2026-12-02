@@ -4,9 +4,9 @@
 //
 // Reglas (DEC-020):
 // - La fuente tiene que existir en el catálogo `fuente_ingreso` (se guarda el nombre canónico).
-// - Vías de entrada: manual (UI), chat (agente), mcp y clases (pago de clases). Lo que registra
-//   una IA (chat, mcp) nace 'pendiente' y no cuenta hasta que un humano lo aprueba; manual y
-//   clases nacen 'confirmado' (registrarPago puede pedir 'pendiente' para los pagos por MCP).
+// - Vías de entrada: manual (UI), chat (agente), mcp y clases (pago de clases). Todas nacen
+//   'confirmado'; lo que registra una IA queda además en /historial para deshacerlo (DEC-031).
+//   'pendiente' queda para registrarPago con porConfirmar y para los que ya estaban por aprobar.
 // - Una fuente automática (Clases particulares) solo la crea un pago de clases.
 //
 // Este módulo es la base: no depende de server/clases/ (clases.js lo importa). Lo que cruza con
@@ -194,8 +194,8 @@ async function resolverFuente(fuente, { origen, fondo }, db) {
   return { fuente: registro, fondo: fondoLimpio }
 }
 
-// estado: 'confirmado' para manual/clases, 'pendiente' para lo que registra una IA. registrarPago
-// de clases lo pasa explícito, junto con el ciclo de ingreso (mes de las clases + 1).
+// estado: 'confirmado' por defecto (también lo que registra una IA, DEC-031). registrarPago de
+// clases lo pasa explícito, junto con el ciclo de ingreso (mes de las clases + 1).
 export async function crearIngreso({ fecha, fuente, monto, nota, origen = 'manual', fondo, estado, ciclo } = {}, db = sql) {
   if (!textoONull(fuente)) return validacion('Falta fuente')
   const montoNum = Number(monto)
@@ -220,7 +220,7 @@ export async function crearIngreso({ fecha, fuente, monto, nota, origen = 'manua
   const r = await resolverFuente(fuente, { origen, fondo }, db)
   if (r.error) return r
 
-  const estadoFinal = estado || (origen === 'chat' || origen === 'mcp' ? 'pendiente' : 'confirmado')
+  const estadoFinal = estado || 'confirmado'
   if (!ESTADOS_INGRESO.includes(estadoFinal)) return validacion('estado inválido')
 
   const [row] = await db`

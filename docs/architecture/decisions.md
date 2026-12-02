@@ -397,7 +397,7 @@ escribía directo, y los pagos de clases, que por MCP creaban el ingreso sin que
 Se quiere que lo que registra una IA pase siempre por una persona, como los gastos del MCP.
 Decision:
 - **Cuatro vías de entrada**: manual (UI), agente, MCP y pagos de clases. Por mail todavía no.
-- **Human in the loop**: lo que registran el agente y el MCP nace `estado='pendiente'` y no cuenta
+- **Human in the loop** (reemplazado por DEC-031: ahora nace confirmado y se revisa en /historial): lo que registran el agente y el MCP nace `estado='pendiente'` y no cuenta
   como ingreso real hasta que se aprueba en `/ingresos`. Lo manual nace confirmado. El
   `registrar_pago` del MCP también: el pago y su ingreso nacen `pendiente`, las clases siguen sin
   cobrar y un humano confirma (pago, ingreso y clases pagadas, en una transacción). Desde la UI de
@@ -656,6 +656,8 @@ bot de Telegram hay que desactivarlos aparte, fuera del repo.
 
 ## DEC-030 - El MCP puede proponer editar, renombrar y eliminar; una persona aprueba
 
+> Reemplazada por DEC-031 (2026-12-02): las aprobaciones se cambiaron por un historial con deshacer.
+
 Date: 2026-12-01
 Context: el MCP solo podía crear (gastos pendientes, ingresos y pagos de clases por aprobar) y leer.
 Corregir un gasto, renombrar un viaje, borrar un duplicado o registrar un pago de tarjeta había que
@@ -698,3 +700,45 @@ presupuesto, catálogos o viajes la pantalla pide recargar para verlos en el res
 
 - Política de rotación de `ACCESS_TOKEN` (hasta su retiro definitivo, ver DEC-009).
 - Decisión sobre retirar scripts SQLite legacy.
+
+## DEC-031 - Historial de cambios con deshacer en vez de aprobaciones
+
+Date: 2026-12-02
+Context: con DEC-030 cada edición, eliminación o movimiento de plata del MCP quedaba como propuesta
+y una persona tenía que aprobarla en `/aprobaciones`. En la práctica el dueño confía en la IA y la
+aprobación previa es fricción. Prefiere que la IA actúe y poder revisar y deshacer después lo que
+salió mal, y quiere ver en el mismo lugar también sus propios cambios.
+Decision:
+- La IA escribe directo. Las tools `proponer_cambio_*` pasan a `cambiar_*` y ejecutan al tiro por el
+  mismo endpoint que usa la UI (llamada interna con autor IA). `listar_propuestas` pasa a
+  `ver_historial`. Se retiran `/api/propuestas`, `/aprobaciones` (redirige a `/historial`) y
+  `server/propuestas.js`; la tabla `propuesta` queda sin uso y no se borra.
+- Historial a nivel de base de datos: un trigger genérico (`cambio_historial`) en todas las tablas de
+  negocio guarda la fila antes y después en `cambio_fila`, colgando de una operación `cambio`
+  (actor humano o IA, canal web/mcp/agente, grupo). El trigger solo registra si la conexión trae
+  `app.cambio_id`. `registrarCambios()` reserva una conexión, le pone ese valor y la usa como destino
+  de `sql` (proxy con AsyncLocalStorage en `server/db/client.js`), así que los routers existentes no
+  cambian. Lo usan el middleware HTTP (toda escritura bajo `/api/*`, salvo sync n8n, agente, auth,
+  ingesta e historial) y las tools de escritura del MCP y del agente.
+- Deshacer en SQL (`cambio_revertir`): borra lo creado, reinserta lo borrado y, en ediciones, vuelve
+  solo los campos que esa operación cambió. Si un cambio posterior tocó lo mismo, no deshace nada y
+  dice cuál deshacer primero. Deshacer es a su vez una operación (se puede rehacer). Se deshace de a
+  una operación, por grupo (una llamada de la IA o un turno del agente) o por selección.
+- Lo que crea la IA también queda confirmado al tiro (ampliación del mismo día, a pedido del dueño):
+  `crear_gasto` (MCP y agente) inserta el gasto `confirmado` y aprende el comercio como una
+  confirmación en la bandeja; `registrar_ingreso` deja el ingreso `confirmado`; `registrar_pago`
+  del MCP ya no pasa `porConfirmar` (pago e ingreso confirmados, clases pagadas). El agente puede
+  corregir gastos confirmados con `editar_gasto`. La bandeja queda para lo que llega por mail, y
+  "por aprobar" en `/ingresos` solo para lo que ya estaba pendiente. Deja sin efecto el "human in the
+  loop" previo de DEC-017 y DEC-020 para la IA.
+Consequences:
+- Ya no hay humano antes del cambio: un error de la IA impacta hasta que alguien lo deshace.
+- Un deshacer puede chocar con cambios posteriores; hay que deshacerlos en orden (la UI ofrece
+  deshacer ambos).
+- Cada escritura cuesta una reserva de conexión y dos consultas más (crear y, si quedó vacía, borrar
+  la operación). Uso personal: despreciable.
+- Escrituras fuera de esos contextos (sync n8n, ingesta, scripts, psql) no quedan en el historial y,
+  si tocan una fila después de un cambio registrado, el deshacer de ese cambio solo pisa los campos
+  que él cambió.
+- GAP: sin retención; `cambio_fila` crece con cada escritura.
+

@@ -3,11 +3,10 @@
 // separado de /api/ingesta a propósito: esto es una sesión de browser
 // autenticada en tiempo real, no un webhook de n8n con token propio.
 //
-// Reutiliza exactamente el mismo camino de inserción que server/ingesta.js
-// (cargarCatalogos, buscarComercio, crearGastoPendiente) para que un gasto
-// creado acá sea indistinguible en /bandeja de uno que llegó por mail, salvo
-// por origen='chat'. El agente NUNCA confirma un gasto — siempre nace
-// 'pendiente'; confirmarlo sigue siendo un acto humano.
+// Reutiliza el mismo camino de inserción que server/ingesta.js (cargarCatalogos,
+// buscarComercio, crearGastoPendiente), con origen='chat'. Lo que crea la IA nace
+// 'confirmado' (no pasa por /bandeja) y queda en /historial, donde la persona lo
+// corrige o lo deshace si estaba mal (DEC-031).
 //
 // Proveedor: OpenAI vía Vercel AI SDK, deliberadamente separado de Groq
 // (server/ingesta/groq.js) — acá se necesita tool calling + streaming de
@@ -15,12 +14,14 @@
 
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { randomUUID } from 'node:crypto'
 import { streamText, tool, stepCountIs, convertToModelMessages, generateId } from 'ai'
 import { openai } from '@ai-sdk/openai'
 import { z } from 'zod'
 import { cargarCatalogos } from './catalogos.js'
-import { buscarComercio } from './comercios.js'
+import { aprenderComercio, buscarComercio } from './comercios.js'
 import { crearGastoPendiente } from './gastos/crear.js'
+import { conHistorial } from './historial.js'
 import { actualizarGasto, obtenerGastoPorId } from './gastos/actualizar.js'
 import { listarPendientes, resumirBandeja } from './gastos/pendientes.js'
 import { buscarSimilares } from './duplicados.js'
@@ -95,19 +96,18 @@ function promptSistema(catalogos, hoy, reservas, cicloActual) {
     '   actualizá el resumen con la corrección y volvé a preguntar antes de crear — no asumas que ya',
     '   quedó confirmado solo porque te dio un dato más.',
     '7. Si crear_gasto responde bloqueado=true, hay un posible duplicado (p.ej. el mismo cargo ya llegó',
-    '   por mail). Mostrá los candidatos (fecha, comercio, monto, banco, origen) y esperá. NO lo confirmés',
-    '   en bandeja. Solo si el usuario insiste ("igual crealo", "no es el mismo") volvé a llamar con',
-    '   ignorar_duplicado=true. Nunca pongas ignorar_duplicado=true en la primera llamada.',
+    '   por mail). Mostrá los candidatos (fecha, comercio, monto, banco, origen) y esperá. Solo si el',
+    '   usuario insiste ("igual crealo", "no es el mismo") volvé a llamar con ignorar_duplicado=true.',
+    '   Nunca pongas ignorar_duplicado=true en la primera llamada.',
     '',
-    'El gasto siempre nace "pendiente" al crearse — vos NUNCA lo confirmás ni lo das por aprobado, eso',
-    'lo hace la persona en su bandeja de revisión, incluso después de que ya te confirmó el resumen y',
-    'creaste el gasto. Tampoco ofrezcas confirmar en bloque: eso se hace en /bandeja.',
+    'El gasto queda CONFIRMADO al crearse (no pasa por la bandeja) y queda en el historial de la app',
+    '(/historial), donde el usuario lo puede corregir o deshacer. Decile que quedó registrado.',
     'Si el medio de pago es efectivo, transferencia o débito, el gasto queda marcado como pagado',
     '(la plata ya salió). Las tarjetas siguen pendientes hasta que se pague el resumen.',
     '',
     'Si algo queda ambiguo y el usuario no te lo aclara cuando le preguntás, usá tu mejor criterio,',
-    'avisá qué asumiste en el resumen, y esperá igual su confirmación antes de crear — total el gasto',
-    'queda pendiente de revisión humana después también.',
+    'avisá qué asumiste en el resumen, y esperá igual su confirmación antes de crear: el gasto queda',
+    'registrado al tiro (si después hay que corregirlo, se edita o se deshace en /historial).',
     '',
     'Triage de la bandeja (lote, sin confirmar): si pregunta qué hay pendiente, de un banco, o quiere',
     'revisar varios ("¿qué hay pendiente de Edwards?", "los de error de parseo"):',
@@ -116,19 +116,17 @@ function promptSistema(catalogos, hoy, reservas, cicloActual) {
     '3. Esperá instrucción por ítem ("el de Unimarc cámbiale el tipo a supermercado"). No edites el lote entero de una.',
     '4. Si hay más de un candidato, preguntá cuál es antes de tocar nada.',
     '5. Editar de a uno con editar_gasto. Si hay más que el límite, ofrecé continuar con offset.',
-    '6. NUNCA confirmes ni ofrezcas confirmar pendientes — ni uno ni en bloque.',
+    '6. Desde acá no se confirman los pendientes de la bandeja (eso es en /bandeja): podés corregirlos.',
     '',
-    'Corregir un gasto que ya quedó pendiente: si el usuario te pide arreglar algo de un gasto',
-    'anterior (propio o llegado por mail — "el almuerzo de ayer en realidad fue 8 lucas", "cambiale',
-    'el banco al de Falabella"), primero llamá a buscar_gastos_pendientes (con texto de búsqueda si',
-    'lo tenés, o sin texto para ver los últimos) para encontrar el gastoId correcto. Si hay más de',
-    'un candidato razonable, preguntá cuál es antes de tocar nada. Después llamá a editar_gasto con',
-    'ese gastoId, listá en "campos" EXACTAMENTE los que cambian (nada más) y completá solo esos —',
-    'no llenes el resto del formulario con ceros o vacíos, cualquier valor fuera de "campos" se',
-    'ignora igual, pero mandarlos confunde. Igual que crear_gasto, editar_gasto NUNCA confirma el',
-    'gasto — sigue pendiente hasta que la persona lo confirme en su bandeja. Solo podés editar',
-    'gastos que sigan pendientes o en error_parseo; si ya fue confirmado, avisale que ya no se',
-    'puede tocar desde acá.',
+    'Corregir un gasto: si el usuario te pide arreglar algo de un gasto anterior (propio, cargado a',
+    'mano o llegado por mail — "el almuerzo de ayer en realidad fue 8 lucas", "cambiale el banco al de',
+    'Falabella"), primero encontrá el gastoId: buscar_gastos (texto y/o ciclo) para los ya registrados,',
+    'o buscar_gastos_pendientes para los de la bandeja. Si hay más de un candidato razonable,',
+    'preguntá cuál es antes de tocar nada. Después llamá a editar_gasto con ese gastoId, listá en',
+    '"campos" EXACTAMENTE los que cambian (nada más) y completá solo esos — no llenes el resto del',
+    'formulario con ceros o vacíos, cualquier valor fuera de "campos" se ignora igual, pero mandarlos',
+    'confunde. editar_gasto no cambia el estado: un pendiente sigue pendiente y un confirmado sigue',
+    'confirmado. El cambio queda en /historial.',
     '',
     'Viajes: un gasto puede pertenecer a un viaje (listar_viajes). Si el usuario dice que un gasto es',
     'de un viaje ("esto fue en Perú"), pasá viaje en crear_gasto o editar_gasto con "viaje" en campos.',
@@ -188,8 +186,8 @@ function promptSistema(catalogos, hoy, reservas, cicloActual) {
     'ingreso de las clases particulares NO se registra acá: es un pago de clases que se carga en /clases.',
     'Mostrá un resumen (fuente, monto, fecha) y ESPERÁ confirmación explícita en el turno siguiente —',
     'igual que con crear_gasto — antes de llamar a registrar_ingreso. Un ingreso registrado por vos',
-    'queda PENDIENTE de aprobación humana en /ingresos y todavía no cuenta: decíselo así, nunca digas',
-    'que ya quedó registrado como real. Si ya hay uno parecido (misma fuente, monto y fecha cercanos)',
+    'queda CONFIRMADO y ya cuenta como ingreso real; si estaba mal, se deshace en /historial. Si ya',
+    'hay uno parecido (misma fuente, monto y fecha cercanos)',
     'la tool no lo crea y devuelve los candidatos: mostráselos y reintentá con ignorar_duplicado=true',
     'solo si el usuario confirma que es otro ingreso.',
   ].join('\n')
@@ -258,7 +256,9 @@ export async function ejecutarCrearGasto(catalogos, {
     }
   }
 
-  const { gastoId, viajeId } = await crearGastoPendiente({
+  // Nace confirmado (DEC-031): la revisión es después, en /historial.
+  const { gastoId, viajeId, gasto } = await crearGastoPendiente({
+    estado: 'confirmado',
     fecha,
     motivo,
     monto: monto || 0,
@@ -271,19 +271,26 @@ export async function ejecutarCrearGasto(catalogos, {
     viaje_id,
   })
 
+  // Igual que una confirmación en /bandeja: la memoria de comercios aprende (best-effort).
+  try {
+    await aprenderComercio(gasto)
+  } catch (error) {
+    console.error('[comercios] no se pudo aprender:', error.message)
+  }
+
   const montoTexto = usd ? `US$${usd}` : `$${monto || 0}`
   return {
     gastoId,
-    estado: 'pendiente',
+    estado: 'confirmado',
     viajeId,
-    resumen: `Gasto creado: ${motivo} — ${montoTexto} (${fecha})${viajeId ? ', asignado al viaje' : ''}. Queda pendiente en /bandeja.`,
+    resumen: `Gasto registrado: ${motivo} — ${montoTexto} (${fecha})${viajeId ? ', asignado al viaje' : ''}. Quedó confirmado; si hay que corregirlo o borrarlo, está en /historial.`,
   }
 }
 
 function crearGastoToolFactory(catalogos) {
   return tool({
     description:
-      'Crea el gasto en estado pendiente de revisión humana. Nunca lo confirma — eso pasa después, en /bandeja. ' +
+      'Registra el gasto ya confirmado (no pasa por la bandeja); queda en /historial, donde se corrige o se deshace. ' +
       'Si encuentra un posible duplicado, NO inserta y devuelve bloqueado=true; solo reintentar con ignorar_duplicado=true si el usuario insiste.',
     inputSchema: z.object({
       fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Fecha del gasto en formato YYYY-MM-DD'),
@@ -377,11 +384,10 @@ const buscarGastosTool = tool({
 function editarGastoToolFactory(catalogos) {
   return tool({
     description:
-      'Corrige campos de un gasto que ya está pendiente o en error_parseo (encontrado con ' +
-      'buscar_gastos_pendientes). Nunca puede confirmarlo ni tocar uno ya confirmado — eso sigue ' +
-      'siendo un acto humano en /bandeja.',
+      'Corrige campos de un gasto (encontrado con buscar_gastos o buscar_gastos_pendientes). No ' +
+      'cambia su estado: un pendiente sigue pendiente y un confirmado sigue confirmado. Queda en /historial.',
     inputSchema: z.object({
-      gastoId: z.string().describe('El id del gasto a editar, obtenido de buscar_gastos_pendientes'),
+      gastoId: z.string().describe('El id del gasto a editar, obtenido de buscar_gastos o buscar_gastos_pendientes'),
       campos: z.array(z.enum(['fecha', 'motivo', 'monto', 'usd', 'banco', 'tipos', 'contexto', 'viaje']))
         .describe('Lista de los campos que EFECTIVAMENTE cambian — solo estos se aplican. Cualquier otro valor presente en esta llamada que no esté listado acá se ignora, así que no completes campos que no cambian.'),
       fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Nueva fecha en formato YYYY-MM-DD — solo se usa si "fecha" está en campos'),
@@ -403,8 +409,8 @@ function editarGastoToolFactory(catalogos) {
     execute: async ({ gastoId, campos, ...cambios }) => {
       const actual = await obtenerGastoPorId(gastoId)
       if (!actual) return { error: 'No encontré ningún gasto con ese id.' }
-      if (actual.estado !== 'pendiente' && actual.estado !== 'error_parseo') {
-        return { error: 'Ese gasto ya no está pendiente — no lo puedo editar desde acá, hace falta corregirlo a mano en /bandeja o /log.' }
+      if (actual.estado === 'descartado') {
+        return { error: 'Ese gasto está descartado — no lo edito desde acá.' }
       }
 
       // El viaje no es un campo plano: asignar sugiere presupuesto_manual (ALE/VIAJES) y quitar
@@ -448,7 +454,7 @@ function editarGastoToolFactory(catalogos) {
       return {
         ok: true,
         gastoId,
-        resumen: `Gasto actualizado: ${motivo}${viajeDestino ? ` (viaje ${viajeDestino.nombre})` : ''} — sigue pendiente de revisión en /bandeja.`,
+        resumen: `Gasto actualizado: ${motivo}${viajeDestino ? ` (viaje ${viajeDestino.nombre})` : ''}. El cambio quedó en /historial.`,
       }
     },
   })
@@ -499,12 +505,11 @@ const resumenViajeTool = tool({
   },
 })
 
-// Viajes (DEC-025): escriben directo como las reservas — no mueven plata y los gastos que
-// etiquetan siguen naciendo pendientes. La confirmación previa vive en el prompt.
+// Viajes (DEC-025): escriben directo como las reservas. La confirmación previa vive en el prompt.
 const crearViajeTool = tool({
   description:
     'Crea un viaje. Con estado en_curso, los gastos nuevos dentro de sus fechas se etiquetan solos ' +
-    '(siguen pendientes en la bandeja). Solo después de que el usuario confirmó nombre y fechas. No ' +
+    '(los que llegan por mail siguen pasando por la bandeja). Solo después de que el usuario confirmó nombre y fechas. No ' +
     'lo crees si ya existe uno con ese nombre: usá cambiar_estado_viaje.',
   inputSchema: z.object({
     nombre: z.string().min(1).describe('Ej. "Perú 2026"'),
@@ -714,13 +719,12 @@ function registrarSaldosReservaTool() {
   })
 }
 
-// Ingresos reales (DEC-020): el chat pide confirmación en el prompt y, además, lo que registra el
-// agente nace estado='pendiente' en DB: no cuenta como ingreso real hasta que un humano lo aprueba
-// en /ingresos (igual que los gastos de crear_gasto en la bandeja).
+// Ingresos reales (DEC-020, DEC-031): el chat pide confirmación en el prompt y lo que registra el
+// agente nace 'confirmado'; si estaba mal se deshace en /historial.
 const listarIngresosTool = tool({
   description:
     'Lista los ingresos reales de un ciclo financiero (default: el actual), con su estado ' +
-    '(pendiente = esperando aprobación humana, confirmado), y las fuentes válidas del catálogo. ' +
+    '(confirmado, o pendiente si quedó de antes esperando aprobación), y las fuentes válidas del catálogo. ' +
     'Útil para chequear si el usuario ya registró un ingreso antes de crear otro.',
   inputSchema: z.object({
     ciclo: z.string().regex(/^\d{4}-\d{2}$/).optional().describe('YYYY-MM; por defecto el ciclo actual'),
@@ -737,7 +741,7 @@ const listarIngresosTool = tool({
 const registrarIngresoTool = tool({
   description:
     'Registra un ingreso real (sueldo, mesada, proyecto, uso de fondos) con fecha, fuente y monto. ' +
-    'Queda PENDIENTE de aprobación humana en /ingresos: no cuenta como ingreso hasta que se apruebe. ' +
+    'Queda CONFIRMADO y cuenta como ingreso real; si estaba mal se deshace en /historial. ' +
     'La fuente tiene que ser del catálogo (listar_ingresos las devuelve); las clases particulares no ' +
     'se registran acá. Nunca toca "ingresos previstos" del presupuesto. Requiere confirmación ' +
     'explícita del usuario en el turno anterior. Si hay uno parecido devuelve los candidatos sin ' +
@@ -762,7 +766,7 @@ const registrarIngresoTool = tool({
     return {
       ok: true,
       ingreso: resultado.ingreso,
-      resumen: `Ingreso pendiente de aprobación: ${resultado.ingreso.fuente} — $${monto} (${fecha}). Se aprueba en /ingresos.`,
+      resumen: `Ingreso registrado: ${resultado.ingreso.fuente} — $${monto} (${fecha}). Quedó confirmado; si hay que corregirlo o borrarlo, está en /historial.`,
     }
   },
 })
@@ -800,6 +804,12 @@ export function construirAgente({ catalogos, reservas }) {
   }
 }
 
+// Tools del agente que escriben en la DB (ver conHistorial en server/historial.js).
+export const TOOLS_QUE_ESCRIBEN = [
+  'crear_gasto', 'editar_gasto', 'registrar_saldos_reserva', 'crear_reserva', 'editar_reserva',
+  'registrar_ingreso', 'crear_viaje', 'cambiar_estado_viaje',
+]
+
 export const agenteRouter = new Hono()
 
 agenteRouter.post(
@@ -835,8 +845,11 @@ agenteRouter.post(
 
   const [catalogos, reservas] = await Promise.all([cargarCatalogos(), cargarReservasActivas()])
 
+  // Cada tool que escribe queda en /historial como cambio de la IA; las de un mismo turno van juntas.
+  const agente = construirAgente({ catalogos, reservas })
   const result = streamText({
-    ...construirAgente({ catalogos, reservas }),
+    ...agente,
+    tools: conHistorial(agente.tools, TOOLS_QUE_ESCRIBEN, { canal: 'agente', grupo: randomUUID() }),
     messages: await convertToModelMessages(messages),
   })
 

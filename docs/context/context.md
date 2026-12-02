@@ -26,8 +26,8 @@ Uso personal/familiar. Un operador principal gestiona presupuesto, sincronizaci�
 | `/bandeja` | Bandeja dedicada de gastos `pendiente`/`error_parseo` (filtros por banco/tipo/contexto/búsqueda, confirmar individual o en bloque) — acceso vía `BotonBandeja` |
 | `/agente` | Agente conversacional (F3): captura en lenguaje natural, triage de bandeja (listar/resumir/editar, nunca confirma), consultas de solo lectura del ciclo, aviso de duplicados al crear. Streaming de pasos con `useChat`. Layout en dos columnas en desktop: chat a la izquierda y bandeja (`BandejaLista`) embebida y colapsable a la derecha. También accesible desde cualquier página vía `AgenteFlotante` |
 | `/presupuesto` | Editor de presupuesto por ciclo financiero. La tarjeta superior de ingresos muestra por fuente el monto previsto editable y el real confirmado (más lo pendiente por aprobar), sin sobrescribir la planificación; incluye todas las fuentes activas del catálogo y cualquier fuente con datos en el ciclo. Debajo se editan categorías y fondos |
-| `/aprobaciones` | Aprobaciones (DEC-030): los cambios que el MCP propone (editar, renombrar, eliminar o mover plata: gastos, ingresos, viajes, clases, presupuesto, catálogos, reglas, fondos, FGP, tarjetas) quedan acá con su antes y después y no se ejecutan hasta que los apruebas. Por aprobar / Aprobadas / Rechazadas, filtro por tipo (edición, eliminación, mueve plata), aprobar o rechazar una a una o varias a la vez; eliminar pide confirmación. Si un cambio falla al aprobar (el dato cambió, un pago ya registrado) queda en rojo con el motivo y se puede reintentar o rechazar. El menú muestra un contador. Tras aprobar cambios de presupuesto, catálogos o viajes pide recargar |
-| `/ingresos` | Ingresos reales (DEC-020). **Por aprobar**: lo que registraron el agente, el MCP o un pago de clases por MCP, con Aprobar / Editar / Descartar (no cuenta hasta aprobar; un pago de clases se aprueba completo). **Previsto vs real del ciclo** por fuente (real, esperado, estado: llegó / por aprobar / pendiente / atrasado; Clases con lo por cobrar y por confirmar; Uso de fondos aparte). **Registrar ingreso** manual (queda confirmado, avisa de posibles duplicados). **Repartir ingreso** (DEC-023): al aprobar un ingreso, o con "Repartir" en uno ya confirmado de la lista (salvo "Uso de fondos"), un panel sugiere cuánto aportar al fondo TC (lo que falta para cubrir toda la deuda de tarjeta) y a cada fondo de ahorro manual (su aporte previsto del ciclo); los montos se editan y lo confirmado se registra como aportes normales. Lista del ciclo con editar/borrar (los de pagos de clases no se tocan acá: se deshace el pago en `/clases`). **Fuentes de ingreso** (catálogo: tipo, día esperado, activar/desactivar). El menú muestra un contador de pendientes |
+| `/historial` | Historial de cambios (DEC-031): todo lo que se escribió en la app —desde la UI, el MCP o el chat del agente— con quién lo hizo (Tú / IA · MCP / IA · Chat), el antes y el después de cada fila, agrupado por día y por grupo (una llamada de la IA que hizo varias cosas). Filtro Todo / IA / Yo. Deshacer una operación, un grupo entero o varias seleccionadas; deshacer queda también en el historial y se puede rehacer. Si un cambio posterior tocó lo mismo, no deshace y ofrece deshacer ambos. Tras deshacer cambios de presupuesto, catálogos o viajes pide recargar. `/aprobaciones` redirige acá |
+| `/ingresos` | Ingresos reales (DEC-020). **Por aprobar**: solo los que quedaron pendientes de antes de DEC-031 (lo que registra la IA ahora nace confirmado), con Aprobar / Editar / Descartar (no cuenta hasta aprobar; un pago de clases se aprueba completo). **Previsto vs real del ciclo** por fuente (real, esperado, estado: llegó / por aprobar / pendiente / atrasado; Clases con lo por cobrar y por confirmar; Uso de fondos aparte). **Registrar ingreso** manual (queda confirmado, avisa de posibles duplicados). **Repartir ingreso** (DEC-023): al aprobar un ingreso, o con "Repartir" en uno ya confirmado de la lista (salvo "Uso de fondos"), un panel sugiere cuánto aportar al fondo TC (lo que falta para cubrir toda la deuda de tarjeta) y a cada fondo de ahorro manual (su aporte previsto del ciclo); los montos se editan y lo confirmado se registra como aportes normales. Lista del ciclo con editar/borrar (los de pagos de clases no se tocan acá: se deshace el pago en `/clases`). **Fuentes de ingreso** (catálogo: tipo, día esperado, activar/desactivar). El menú muestra un contador de pendientes |
 | `/tarjeta` | Vista global de Edwards y BICE, siempre visibles y con deuda CLP/USD simultánea: arriba muestra la deuda total planificada en pesos, el desglose por moneda, el fondo común operativo en CLP (`fondo_tarjeta_movimiento`; aportar, retirar y corregir saldo, igual que en `/fondos`) y KPIs separados para cada banco. El total convierte USD con `monto_clp_manual` o con un tipo de cambio escrito en el KPI que no se guarda. El fondo explica cuánto se destina a deuda CLP, cuánto a comprar USD y qué saldo queda después de pagar todo. Debajo, una tabla a ancho completo reúne todos los movimientos pendientes y sus filtros de banco, moneda y facturación afectan solo esa tabla, nunca los KPIs. La selección rápida agrupa los facturados por banco y moneda, completa el total pagado y deja el grupo listo para registrar; Shift + clic permite seleccionar rangos del mismo grupo. El registro de pago sigue limitado a una tarjeta y moneda a la vez y tiene un selector "Cómo se pagó": "Desde el fondo" (un pago USD descuenta del fondo CLP usando `monto_clp_manual` o el tipo de cambio visible) o "Directo en USD / en pesos" (pagado directo en el banco sin registro previo: marca los movimientos como pagados sin tocar el fondo ni pedir tipo de cambio) o "Con abonos" (aparece si hay abonos sin aplicar: marca los movimientos como pagados y consume el abono). Entre los resúmenes y la tabla, el bloque **Abonos a la tarjeta** registra depósitos hechos directo en el banco (tarjeta, moneda, monto, fecha y nota): bajan la deuda en pesos o dólares de ese banco —las tarjetas de deuda muestran cuánto se descontó— y cuentan como cobertura en el aviso de vencimiento; se pueden borrar mientras no se hayan aplicado. Luego se muestra el historial ancho del fondo, inicialmente en aportes y con acceso al historial completo de aportes, ajustes y pagos. Día de cierre y día de pago siguen configurables por tarjeta (`tarjeta_ciclo`) para distinguir movimientos facturados y calcular vencimientos. Un indicador "Próximo vencimiento" (también en `/fondos`) muestra la próxima fecha de pago de cada tarjeta y si el fondo TC la cubre (DEC-022). Al presionar un movimiento se abre el mismo formulario de edición que en `/gastos` |
 | `/fondos` | **FGP** (Fondo Gastos Previstos, DEC-016): saldo acumulado con arrastre entre ciclos, gastos FGP con tarjeta pendientes de mover al fondo TC (mover / marcar como ya movido, por gasto, por ciclo o todo, con historial desde el primer ciclo con líneas FGP), cobertura de saldo negativo (fondo de ahorro manual, próximo sueldo = déficit, u otro origen) solo por la parte que el saldo real del ciclo no alcanza a cubrir (DEC-026), compromisos con el próximo sueldo, historial de excesos por ciclo y movimientos deshacibles. Un aviso global (`AvisoFGP`) en todas las páginas salvo `/fondos` avisa cuando falta plata en el fondo TC para un vencimiento que está a 10 días o menos (ámbar) o ya pasó (rojo) —lejos del vencimiento no avisa— y cuando el saldo FGP está en rojo sin que el saldo real del ciclo lo cubra; cada gasto pendiente de mover se puede dejar **en standby** (por gasto, por ciclo o todo) sin marcarlo como movido: sale de "por mover" pero sigue visible y reactivable en `/fondos` (DEC-022); la card FGP de `/cashflow` muestra saldo acumulado y pendiente. Además agrupa los tres sistemas de "fondo" (ver F6 abajo) en una sola vista, los tres con el mismo formato aporte(+)/pago(−)/ajuste(±) — ver DEC-015: fondos de ahorro del presupuesto (`presupuesto_fondo`, mismo componente `FondosAhorro` y mismo dato que el Dashboard — aportar/usar/archivar desde cualquiera de las dos páginas actualiza lo mismo; "Ver movimientos" combina aportes [gastos de la categoría si está vinculado, o el libro `fondo_ahorro_movimiento` si es manual — ahí sí es la fuente del saldo] con pagos [siempre gastos con `financiado_por`, nunca duplicados]), reservas de ahorro externas (crear/editar/archivar, registrar saldo leído con desglose Pago/Aporte/Ajuste, historial — antes solo gestionable por el agente) y el fondo de tarjeta, arriba bajo "Próximo vencimiento": saldo, si cubre la deuda de las tarjetas o cuánto falta, aportar / retirar / corregir saldo (mismo componente `ControlesFondo` que `/tarjeta`, DEC-028) e historial; los pagos se registran solo en `/tarjeta`. El inicio muestra el saldo de esos fondos, sin aportar ni usar; la gestión queda en esta página |
 | `/clases` | Clases particulares (módulo aparte, DEC-019; reemplaza la base de Notion). Tiene: tabla por mes calendario como la de Notion (alumno, fecha, hora, modalidad, dictada, cobro, precio, horas), con filtros por estado/cobro (no cobrada, cobrada, pagada) y un pie con cantidad, suma de precios y suma de lo dictado; alta y "Mover" (fecha, hora, duración, modalidad o precio) de clases programadas y sin cobrar; marcar dictada; menú de tres puntos por fila (mover, marcar cobrada o desmarcar, cancelar, eliminar); marcar cobrada deja pedido el pago sin crear ingreso (DEC-027), y "Marcar todas cobradas" aplica a las dictadas del mes que todavía no se pidieron; deuda por alumno (dictado y sin pagar, partida en sin pedir y ya cobrado, desde la clase impaga más vieja); familias (cuenta de cobro: hermanos + apoderado con WhatsApp; la deuda se agrupa por familia); "Cobrar" arma un mensaje para WhatsApp (saludo al apoderado, cada clase con su fecha por alumno, subtotales y total del mes; sin datos de transferencia) con botones Copiar y Abrir WhatsApp; desde el mismo panel se marcan como cobradas (sin ingreso) o se registra el pago de varias clases (de un alumno o de los hermanos de una familia) en un pago, que crea un ingreso real "Clases particulares" en el ciclo del mes siguiente a las clases (las de octubre son ingreso de noviembre, DEC-021; si el cobro mezcla meses se registra un pago por ciclo); deshacer un pago; alumnos (alta, precio por hora, desactivar; no se borran); y un KPI con los ingresos de clases de un ciclo (los pagos de las clases del mes anterior). No toca la tarjeta Ingresos del Dashboard |
@@ -196,14 +196,16 @@ guardados dentro de cada conversación.
 
 `POST /mcp` — servidor MCP (Streamable HTTP, `@modelcontextprotocol/sdk`) para agentes externos,
 en el mismo proceso. Auth propia: `Authorization: Bearer <MCP_TOKEN>`, exento del gate global y
-con 401 siempre sin token, también en dev. Tiene 32 tools. **Ninguna escritura de plata queda confirmada**:
-los gastos quedan pendientes en la bandeja, los ingresos y pagos de clases quedan por aprobar en
-`/ingresos` y cualquier edición, eliminación o movimiento de plata queda como propuesta en
-`/aprobaciones` (human in the loop). Única excepción: crear un viaje y cambiar su estado (DEC-025).
+con 401 siempre sin token, también en dev. Tiene 32 tools. **La IA escribe directo y todo queda en
+`/historial`** (DEC-031): cada tool que escribe es una operación de la IA con el antes y el después,
+y la persona la deshace ahí si se equivocó. Lo que crea también queda **confirmado al tiro**: los
+gastos no pasan por la bandeja y los ingresos y pagos de clases no quedan por aprobar en `/ingresos`.
+La bandeja queda para lo que llega por mail.
 
 **Gastos (6):**
-- `crear_gasto`: la única escritura. Deja el gasto `pendiente` con `origen='mcp'` vía
-  `ejecutarCrearGasto` y nunca lo confirma. Acepta `viaje` (nombre) opcional (DEC-024).
+- `crear_gasto`: deja el gasto `confirmado` con `origen='mcp'` vía `ejecutarCrearGasto` (aprende el
+  comercio, como una confirmación en la bandeja). Acepta `viaje` (nombre) opcional (DEC-024).
+  Editar, confirmar o borrar gastos existentes es con `cambiar_gastos`.
 - Lectura: `buscar_gastos` y `resumir_gastos` (ambas con filtro `viaje`; `resumir_gastos` también
   `agrupar_por: viaje`), `comparar_periodos`, `resumen_presupuesto` (reusa `resumenCiclo`) y
   `listar_catalogos`.
@@ -219,33 +221,30 @@ los gastos quedan pendientes en la bandeja, los ingresos y pagos de clases queda
 - Lectura: `listar_alumnos`, `buscar_clases`, `resumen_clases`.
 - Escritura: `crear_alumno`, `agendar_clase`, `mover_clase`, `marcar_dictada`, `marcar_cobro`
   (pide la plata o la desmarca; no crea ingreso), `cancelar_clase` y `registrar_pago`, que deja
-  el pago y su ingreso **por confirmar** (las clases no pasan a pagadas hasta que un humano lo
-  apruebe).
-- No pueden borrar alumnos, clases ni pagos, confirmar ni deshacer un pago, editar ingresos ni
-  tocar gastos o presupuesto.
+  el pago y su ingreso **confirmados** y las clases pagadas (DEC-031).
+- Borrar clases o familias y deshacer pagos va por `cambiar_clases`.
 
 **Ingresos (2, DEC-020):**
-- `registrar_ingreso`: escritura. Deja el ingreso `pendiente` (`origen='mcp'`) con fuente del
+- `registrar_ingreso`: escritura. Deja el ingreso `confirmado` (`origen='mcp'`) con fuente del
   catálogo, monto entero y fecha no futura; `code: duplicado` si hay uno parecido; rechaza la fuente
   automática (Clases particulares).
 - `resumen_ingresos` (lectura): previsto vs real por fuente del ciclo, totales y pendientes.
 - No hay tool para aprobar, editar ni borrar ingresos.
 
-**Propuestas y lectura general (10, DEC-030):**
-- Escritura como propuesta: `proponer_cambio_gastos` (editar, confirmar, eliminar, no es duplicado),
-  `_viajes` (editar o renombrar, eliminar, asignar o quitar gastos), `_ingresos` (editar, eliminar,
-  fuentes), `_clases` (alumnos, familias, eliminar clase, deshacer pago), `_presupuesto` (montos de un
-  ciclo, copiar el anterior), `_configuracion` (catálogos, reglas de mapeo, memoria de comercios),
-  `_fondos` (reservas, fondos de ahorro, FGP) y `_tarjeta` (pagar, abonos, fondo TC, días de cierre
-  y pago). Cada una recibe `{ accion, datos, motivo? }`, guarda una **propuesta** `pendiente` con el
-  antes y el después y **no ejecuta nada**.
-- Lectura: `listar_propuestas` (qué quedó pendiente, aprobado, rechazado o con error) y `consultar`
-  (tarjetas, fondos, FGP, reservas, catálogos con ids, reglas, comercios, duplicados, pagos de clases
-  y presupuesto completo).
-- El MCP no tiene ninguna tool para aprobar o rechazar: eso es solo de la persona, en `/aprobaciones`.
-  Aprobar ejecuta el cambio por el mismo endpoint que usa la UI.
+**Cambios y lectura general (10, DEC-031):**
+- Escritura directa: `cambiar_gastos` (editar, confirmar, eliminar, no es duplicado), `cambiar_viajes`
+  (editar o renombrar, eliminar, asignar o quitar gastos), `cambiar_ingresos` (editar, eliminar,
+  fuentes), `cambiar_clases` (alumnos, familias, eliminar clase, deshacer pago), `cambiar_presupuesto`
+  (montos de un ciclo, copiar el anterior), `cambiar_configuracion` (catálogos, reglas de mapeo,
+  memoria de comercios), `cambiar_fondos` (reservas, fondos de ahorro, FGP) y `cambiar_tarjeta`
+  (pagar, abonos, fondo TC, días de cierre y pago). Cada una recibe `{ accion, datos, motivo? }`,
+  ejecuta por el mismo endpoint que usa la UI (llamada interna) y responde qué hizo con el antes y el
+  después. Una llamada = un grupo en el historial.
+- Lectura: `ver_historial` (últimos cambios de personas e IA) y `consultar` (tarjetas, fondos, FGP,
+  reservas, catálogos con ids, reglas, comercios, duplicados, pagos de clases y presupuesto completo).
+- El MCP no tiene tools para deshacer: eso lo hace la persona en `/historial`.
 
-Implementación en `server/mcp/` (`tools.js`, `toolsClases.js`, `toolsIngresos.js`, `toolsPropuestas.js`, `acciones.js`),
+Implementación en `server/mcp/` (`tools.js`, `toolsClases.js`, `toolsIngresos.js`, `toolsCambios.js`, `acciones.js`),
 `server/consultas/gastos.js`, `server/clases/clases.js`, `server/ingresos.js` e
 `server/ingresosCiclo.js`. Contrato y ejemplos en `docs/architecture/integrations.md`. Decisiones
 en DEC-017 y DEC-019. El agente interno de `/agente` no tiene las tools de clases.
@@ -319,20 +318,21 @@ sin UI dedicada todavía.
 
 Errores: `{ error, code }` con `code` ∈ `validacion` (400), `no_encontrado` (404), `conflicto` (409).
 
-## API — Propuestas de cambio
+## API — Historial de cambios
 
-`/api/propuestas/*`, detrás del gate global (`server/propuestas.js`). Es la UI de `/aprobaciones`. El
-token del MCP no llega a estas rutas: solo una sesión de la app puede aprobar.
+`/api/historial/*`, detrás del gate global (`server/historial.js`). Es la UI de `/historial`. El
+token del MCP no llega a estas rutas: deshacer es solo de una sesión de la app.
 
 | Endpoint | Qué hace |
 |----------|----------|
-| `GET /?estado` | Propuestas. Sin `estado`: `pendiente` y `error`. Con `pendiente`, `aprobada`, `rechazada` o `error`: solo ese estado |
-| `GET /contador` | `{ pendientes }` (pendientes + con error), para el menú |
-| `POST /:id/aprobar` | Ejecuta la petición guardada por el endpoint real. `409` si ya no está pendiente o si el endpoint falló (queda en `error`, reintentable) |
-| `POST /:id/rechazar` | La descarta sin ejecutar nada |
+| `GET /?actor&limite&antes` | Operaciones de la más nueva a la más vieja (`limite` ≤ 200, por defecto 50; `antes` = cursor por id; `actor` = `ia` o `humano`). Cada una trae `titulo`, `grupo`, `actor`, `canal`, `motivo`, `revertido_por`, `revierte_id` y `detalle` (filas legibles con los campos que cambiaron). Responde `{ cambios, siguiente }` |
+| `POST /revertir` | Body `{ ids: number[] }` o `{ grupo }`. Deshace en una transacción, de la más nueva a la más vieja. `409` con `{ error, conflicto: { cambio_id, posterior_id } }` si un cambio posterior tocó lo mismo (no deshace nada) |
 
-Detalle de la lista blanca, la guardia y el modelo en `docs/architecture/integrations.md` y
-`data_model_context.md`. Decisión en DEC-030.
+Qué se registra: toda escritura (`POST`/`PUT`/`PATCH`/`DELETE`) bajo `/api/*` —de la UI como
+`humano`, de las llamadas internas del MCP como `ia`— salvo `/api/agente` (el agente registra por
+tool), `/api/datos` (sync n8n), `/api/historial`, `/api/auth`, `/api/ingesta` y
+`/api/reglas-mapeo/test`. Más las tools de escritura del MCP y del agente. Modelo en
+`data_model_context.md`; decisión en DEC-031.
 
 ## API — Autenticación
 

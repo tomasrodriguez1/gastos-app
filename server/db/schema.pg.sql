@@ -60,30 +60,41 @@ CREATE TABLE IF NOT EXISTS viaje (
   CHECK (fecha_hasta >= fecha_desde)
 );
 
--- ─── PROPUESTAS DE CAMBIO (DEC-030) ──────────────────────────────────────────
--- Lo que el MCP quiere editar, renombrar o eliminar queda como una petición a la API y no se
--- ejecuta hasta que una persona la aprueba en /aprobaciones. Se crea en
--- server/db/migrate-propuestas.js. Ver docs/context/data_model_context.md.
+-- ─── HISTORIAL DE CAMBIOS (DEC-031) ──────────────────────────────────────────
+-- Cada escritura de la UI, el MCP o el agente queda como una operación (`cambio`) con el antes y el
+-- después de cada fila (`cambio_fila`, escrita por el trigger cambio_historial de cada tabla) para
+-- poder deshacerla en /historial. Tablas, trigger y funciones de deshacer se crean en
+-- server/db/migrate-historial.js (corre al final del arranque). Ver data_model_context.md.
+-- La tabla `propuesta` (DEC-030) quedó sin uso: no se crea más y no se borra la existente.
 
-CREATE TABLE IF NOT EXISTS propuesta (
-  id          BIGSERIAL PRIMARY KEY,
-  lote        TEXT NOT NULL,
-  accion      TEXT NOT NULL,
-  riesgo      TEXT NOT NULL CHECK (riesgo IN ('edicion', 'eliminacion', 'dinero')),
-  titulo      TEXT NOT NULL,
-  detalle     JSONB NOT NULL DEFAULT '[]'::jsonb,
-  peticion    JSONB NOT NULL,
-  guardia     JSONB,
-  estado      TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'aprobada', 'rechazada', 'error')),
-  origen      TEXT NOT NULL DEFAULT 'mcp',
-  motivo      TEXT,
-  resultado   JSONB,
-  error       TEXT,
-  created_at  TIMESTAMPTZ DEFAULT NOW(),
-  resuelta_at TIMESTAMPTZ
+CREATE TABLE IF NOT EXISTS cambio (
+  id            BIGSERIAL PRIMARY KEY,
+  grupo         TEXT NOT NULL,
+  actor         TEXT NOT NULL CHECK (actor IN ('humano', 'ia')),
+  canal         TEXT NOT NULL,
+  titulo        TEXT,
+  motivo        TEXT,
+  metodo        TEXT,
+  ruta          TEXT,
+  revierte_id   BIGINT REFERENCES cambio(id) ON DELETE SET NULL,
+  revertido_por BIGINT REFERENCES cambio(id) ON DELETE SET NULL,
+  created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_propuesta_pendientes ON propuesta(created_at DESC) WHERE estado IN ('pendiente', 'error');
+CREATE TABLE IF NOT EXISTS cambio_fila (
+  id         BIGSERIAL PRIMARY KEY,
+  cambio_id  BIGINT NOT NULL REFERENCES cambio(id) ON DELETE CASCADE,
+  tabla      TEXT NOT NULL,
+  operacion  TEXT NOT NULL CHECK (operacion IN ('INSERT', 'UPDATE', 'DELETE')),
+  pk         JSONB NOT NULL,
+  antes      JSONB,
+  despues    JSONB
+);
+
+CREATE INDEX IF NOT EXISTS idx_cambio_created ON cambio(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_cambio_grupo ON cambio(grupo);
+CREATE INDEX IF NOT EXISTS idx_cambio_fila_cambio ON cambio_fila(cambio_id);
+CREATE INDEX IF NOT EXISTS idx_cambio_fila_clave ON cambio_fila(tabla, pk);
 
 -- ─── PRESUPUESTO ─────────────────────────────────────────────────────────────
 
