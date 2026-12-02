@@ -26,6 +26,7 @@ Uso personal/familiar. Un operador principal gestiona presupuesto, sincronizaci�
 | `/bandeja` | Bandeja dedicada de gastos `pendiente`/`error_parseo` (filtros por banco/tipo/contexto/búsqueda, confirmar individual o en bloque) — acceso vía `BotonBandeja` |
 | `/agente` | Agente conversacional (F3): captura en lenguaje natural, triage de bandeja (listar/resumir/editar, nunca confirma), consultas de solo lectura del ciclo, aviso de duplicados al crear. Streaming de pasos con `useChat`. Layout en dos columnas en desktop: chat a la izquierda y bandeja (`BandejaLista`) embebida y colapsable a la derecha. También accesible desde cualquier página vía `AgenteFlotante` |
 | `/presupuesto` | Editor de presupuesto por ciclo financiero. La tarjeta superior de ingresos muestra por fuente el monto previsto editable y el real confirmado (más lo pendiente por aprobar), sin sobrescribir la planificación; incluye todas las fuentes activas del catálogo y cualquier fuente con datos en el ciclo. Debajo se editan categorías y fondos |
+| `/aprobaciones` | Aprobaciones (DEC-030): los cambios que el MCP propone (editar, renombrar, eliminar o mover plata: gastos, ingresos, viajes, clases, presupuesto, catálogos, reglas, fondos, FGP, tarjetas) quedan acá con su antes y después y no se ejecutan hasta que los apruebas. Por aprobar / Aprobadas / Rechazadas, filtro por tipo (edición, eliminación, mueve plata), aprobar o rechazar una a una o varias a la vez; eliminar pide confirmación. Si un cambio falla al aprobar (el dato cambió, un pago ya registrado) queda en rojo con el motivo y se puede reintentar o rechazar. El menú muestra un contador. Tras aprobar cambios de presupuesto, catálogos o viajes pide recargar |
 | `/ingresos` | Ingresos reales (DEC-020). **Por aprobar**: lo que registraron el agente, el MCP o un pago de clases por MCP, con Aprobar / Editar / Descartar (no cuenta hasta aprobar; un pago de clases se aprueba completo). **Previsto vs real del ciclo** por fuente (real, esperado, estado: llegó / por aprobar / pendiente / atrasado; Clases con lo por cobrar y por confirmar; Uso de fondos aparte). **Registrar ingreso** manual (queda confirmado, avisa de posibles duplicados). **Repartir ingreso** (DEC-023): al aprobar un ingreso, o con "Repartir" en uno ya confirmado de la lista (salvo "Uso de fondos"), un panel sugiere cuánto aportar al fondo TC (lo que falta para cubrir toda la deuda de tarjeta) y a cada fondo de ahorro manual (su aporte previsto del ciclo); los montos se editan y lo confirmado se registra como aportes normales. Lista del ciclo con editar/borrar (los de pagos de clases no se tocan acá: se deshace el pago en `/clases`). **Fuentes de ingreso** (catálogo: tipo, día esperado, activar/desactivar). El menú muestra un contador de pendientes |
 | `/tarjeta` | Vista global de Edwards y BICE, siempre visibles y con deuda CLP/USD simultánea: arriba muestra la deuda total planificada en pesos, el desglose por moneda, el fondo común operativo en CLP (`fondo_tarjeta_movimiento`; aportar, retirar y corregir saldo, igual que en `/fondos`) y KPIs separados para cada banco. El total convierte USD con `monto_clp_manual` o con un tipo de cambio escrito en el KPI que no se guarda. El fondo explica cuánto se destina a deuda CLP, cuánto a comprar USD y qué saldo queda después de pagar todo. Debajo, una tabla a ancho completo reúne todos los movimientos pendientes y sus filtros de banco, moneda y facturación afectan solo esa tabla, nunca los KPIs. La selección rápida agrupa los facturados por banco y moneda, completa el total pagado y deja el grupo listo para registrar; Shift + clic permite seleccionar rangos del mismo grupo. El registro de pago sigue limitado a una tarjeta y moneda a la vez y tiene un selector "Cómo se pagó": "Desde el fondo" (un pago USD descuenta del fondo CLP usando `monto_clp_manual` o el tipo de cambio visible) o "Directo en USD / en pesos" (pagado directo en el banco sin registro previo: marca los movimientos como pagados sin tocar el fondo ni pedir tipo de cambio) o "Con abonos" (aparece si hay abonos sin aplicar: marca los movimientos como pagados y consume el abono). Entre los resúmenes y la tabla, el bloque **Abonos a la tarjeta** registra depósitos hechos directo en el banco (tarjeta, moneda, monto, fecha y nota): bajan la deuda en pesos o dólares de ese banco —las tarjetas de deuda muestran cuánto se descontó— y cuentan como cobertura en el aviso de vencimiento; se pueden borrar mientras no se hayan aplicado. Luego se muestra el historial ancho del fondo, inicialmente en aportes y con acceso al historial completo de aportes, ajustes y pagos. Día de cierre y día de pago siguen configurables por tarjeta (`tarjeta_ciclo`) para distinguir movimientos facturados y calcular vencimientos. Un indicador "Próximo vencimiento" (también en `/fondos`) muestra la próxima fecha de pago de cada tarjeta y si el fondo TC la cubre (DEC-022). Al presionar un movimiento se abre el mismo formulario de edición que en `/gastos` |
 | `/fondos` | **FGP** (Fondo Gastos Previstos, DEC-016): saldo acumulado con arrastre entre ciclos, gastos FGP con tarjeta pendientes de mover al fondo TC (mover / marcar como ya movido, por gasto, por ciclo o todo, con historial desde el primer ciclo con líneas FGP), cobertura de saldo negativo (fondo de ahorro manual, próximo sueldo = déficit, u otro origen) solo por la parte que el saldo real del ciclo no alcanza a cubrir (DEC-026), compromisos con el próximo sueldo, historial de excesos por ciclo y movimientos deshacibles. Un aviso global (`AvisoFGP`) en todas las páginas salvo `/fondos` avisa cuando falta plata en el fondo TC para un vencimiento que está a 10 días o menos (ámbar) o ya pasó (rojo) —lejos del vencimiento no avisa— y cuando el saldo FGP está en rojo sin que el saldo real del ciclo lo cubra; cada gasto pendiente de mover se puede dejar **en standby** (por gasto, por ciclo o todo) sin marcarlo como movido: sale de "por mover" pero sigue visible y reactivable en `/fondos` (DEC-022); la card FGP de `/cashflow` muestra saldo acumulado y pendiente. Además agrupa los tres sistemas de "fondo" (ver F6 abajo) en una sola vista, los tres con el mismo formato aporte(+)/pago(−)/ajuste(±) — ver DEC-015: fondos de ahorro del presupuesto (`presupuesto_fondo`, mismo componente `FondosAhorro` y mismo dato que el Dashboard — aportar/usar/archivar desde cualquiera de las dos páginas actualiza lo mismo; "Ver movimientos" combina aportes [gastos de la categoría si está vinculado, o el libro `fondo_ahorro_movimiento` si es manual — ahí sí es la fuente del saldo] con pagos [siempre gastos con `financiado_por`, nunca duplicados]), reservas de ahorro externas (crear/editar/archivar, registrar saldo leído con desglose Pago/Aporte/Ajuste, historial — antes solo gestionable por el agente) y el fondo de tarjeta, arriba bajo "Próximo vencimiento": saldo, si cubre la deuda de las tarjetas o cuánto falta, aportar / retirar / corregir saldo (mismo componente `ControlesFondo` que `/tarjeta`, DEC-028) e historial; los pagos se registran solo en `/tarjeta`. El inicio muestra el saldo de esos fondos, sin aportar ni usar; la gestión queda en esta página |
@@ -111,9 +112,17 @@ la misma que usa `/bandeja`) se muestra embebida y colapsable a la derecha del c
 
 **Duplicados al crear:** `crear_gasto` llama a `buscarSimilares` (`server/duplicados.js`) antes de
 insertar. Si hay un candidato (alta: misma fecha+motivo+monto aunque el banco difiera; media/baja
-igual que el detector de ciclo) y `ignorar_duplicado` es false, **no inserta** y devuelve
+con los mismos criterios que el detector de ciclo, ver abajo) y `ignorar_duplicado` es false, **no inserta** y devuelve
 `bloqueado=true` con los candidatos. Solo reintenta con `ignorar_duplicado=true` si el usuario
 insiste. No confirma el duplicado de bandeja.
+
+**Criterios de duplicado** (`server/duplicados.js`, tolerancia de monto = ±1% con piso de $10 CLP /
+US$0,05; un gasto sin monto nunca se parece a otro). **Alta**: mismo `sync_key`, o misma fecha +
+motivo normalizado + monto exacto + banco. **Media**: monto similar, fechas a ±2 días y motivos
+distintos; si comparten banco, además deben compartir al menos una palabra del motivo. **Baja**:
+motivo con similitud ≥ 0,80, fechas a ±3 días **y** monto similar. En el detector de ciclo un grupo
+solo incluye gastos compatibles entre sí con todos los miembros, y los pares marcados "no es
+duplicado" (`duplicado_exclusion`) se respetan en los tres niveles.
 
 **Consultas de estado (solo lectura):** `resumen_ciclo` y `buscar_gastos` leen presupuesto y gastos
 del ciclo financiero (default: ciclo actual, corte 29–28). Totales usan `montoDelCiclo()` igual que
@@ -183,36 +192,14 @@ los mismos tool-parts persistidos (`state: 'output-available'`, `input`/`output`
 de acciones — no hay un log de auditoría aparte, las "acciones hechas" son los tool-calls ya
 guardados dentro de cada conversación.
 
-## API — Agente por Telegram
-
-El mismo agente de `/agente` atiende un chat personal de Telegram; n8n solo transporta (recibe,
-filtra el username, transcribe voz y reenvía). Tres endpoints con `Authorization: Bearer
-<TELEGRAM_AGENTE_TOKEN>`, exentos del gate global y con 401 siempre sin token:
-
-- `POST /api/agente/telegram/chat` `{ conversacionId, texto, replyToMessageId? }` → `{ texto }`.
-  El historial vive en el servidor (`telegram:<chat.id>`). Usa el mismo modelo, prompt, tools y
-  tope de pasos que `/api/agente/chat`, sin streaming. Si contesta un aviso registrado, el turno
-  completa ese gasto con `editar_gasto` y lo deja `pendiente`.
-- `POST /api/agente/telegram/avisos` `{ gastoId, chatId, messageId, texto? }`: respaldo para
-  registrar desde afuera el `message_id` de un aviso (`telegram_avisos`). 404/409 si el gasto no
-  existe o ya no está pendiente.
-- `POST /api/agente/telegram/aviso` `{ gastoId }`: evalúa, redacta y reenvía el aviso de un gasto a
-  mano.
-
-Aviso proactivo: cuando `/api/ingesta` o `/api/ingesta/telefono` insertan un gasto flaco
-(`error_parseo`, sin hit de memoria o sin contexto), la app hace un POST por gasto a
-`N8N_TELEGRAM_AVISO_URL` con el texto redactado por el modelo. El webhook manda el mensaje por el
-bot y responde con lo que devolvió Telegram; con eso la app registra sola el aviso. Es best-effort: sin la variable no
-sale nada y la ingesta no se afecta. Contrato completo en `docs/architecture/integrations.md`;
-decisión en DEC-018.
-
 ## API — Servidor MCP remoto
 
 `POST /mcp` — servidor MCP (Streamable HTTP, `@modelcontextprotocol/sdk`) para agentes externos,
 en el mismo proceso. Auth propia: `Authorization: Bearer <MCP_TOKEN>`, exento del gate global y
-con 401 siempre sin token, también en dev. Tiene 22 tools. **Ninguna escritura de plata queda confirmada**:
-los gastos quedan pendientes en la bandeja y los ingresos y pagos de clases quedan por aprobar en
-`/ingresos` (human in the loop). Única excepción: crear un viaje y cambiar su estado (DEC-025).
+con 401 siempre sin token, también en dev. Tiene 32 tools. **Ninguna escritura de plata queda confirmada**:
+los gastos quedan pendientes en la bandeja, los ingresos y pagos de clases quedan por aprobar en
+`/ingresos` y cualquier edición, eliminación o movimiento de plata queda como propuesta en
+`/aprobaciones` (human in the loop). Única excepción: crear un viaje y cambiar su estado (DEC-025).
 
 **Gastos (6):**
 - `crear_gasto`: la única escritura. Deja el gasto `pendiente` con `origen='mcp'` vía
@@ -244,7 +231,21 @@ los gastos quedan pendientes en la bandeja y los ingresos y pagos de clases qued
 - `resumen_ingresos` (lectura): previsto vs real por fuente del ciclo, totales y pendientes.
 - No hay tool para aprobar, editar ni borrar ingresos.
 
-Implementación en `server/mcp/` (`tools.js`, `toolsClases.js`, `toolsIngresos.js`),
+**Propuestas y lectura general (10, DEC-030):**
+- Escritura como propuesta: `proponer_cambio_gastos` (editar, confirmar, eliminar, no es duplicado),
+  `_viajes` (editar o renombrar, eliminar, asignar o quitar gastos), `_ingresos` (editar, eliminar,
+  fuentes), `_clases` (alumnos, familias, eliminar clase, deshacer pago), `_presupuesto` (montos de un
+  ciclo, copiar el anterior), `_configuracion` (catálogos, reglas de mapeo, memoria de comercios),
+  `_fondos` (reservas, fondos de ahorro, FGP) y `_tarjeta` (pagar, abonos, fondo TC, días de cierre
+  y pago). Cada una recibe `{ accion, datos, motivo? }`, guarda una **propuesta** `pendiente` con el
+  antes y el después y **no ejecuta nada**.
+- Lectura: `listar_propuestas` (qué quedó pendiente, aprobado, rechazado o con error) y `consultar`
+  (tarjetas, fondos, FGP, reservas, catálogos con ids, reglas, comercios, duplicados, pagos de clases
+  y presupuesto completo).
+- El MCP no tiene ninguna tool para aprobar o rechazar: eso es solo de la persona, en `/aprobaciones`.
+  Aprobar ejecuta el cambio por el mismo endpoint que usa la UI.
+
+Implementación en `server/mcp/` (`tools.js`, `toolsClases.js`, `toolsIngresos.js`, `toolsPropuestas.js`, `acciones.js`),
 `server/consultas/gastos.js`, `server/clases/clases.js`, `server/ingresos.js` e
 `server/ingresosCiclo.js`. Contrato y ejemplos en `docs/architecture/integrations.md`. Decisiones
 en DEC-017 y DEC-019. El agente interno de `/agente` no tiene las tools de clases.
@@ -317,6 +318,21 @@ sin UI dedicada todavía.
 | `GET/POST /fuentes`, `PATCH /fuentes/:id` | Catálogo de fuentes |
 
 Errores: `{ error, code }` con `code` ∈ `validacion` (400), `no_encontrado` (404), `conflicto` (409).
+
+## API — Propuestas de cambio
+
+`/api/propuestas/*`, detrás del gate global (`server/propuestas.js`). Es la UI de `/aprobaciones`. El
+token del MCP no llega a estas rutas: solo una sesión de la app puede aprobar.
+
+| Endpoint | Qué hace |
+|----------|----------|
+| `GET /?estado` | Propuestas. Sin `estado`: `pendiente` y `error`. Con `pendiente`, `aprobada`, `rechazada` o `error`: solo ese estado |
+| `GET /contador` | `{ pendientes }` (pendientes + con error), para el menú |
+| `POST /:id/aprobar` | Ejecuta la petición guardada por el endpoint real. `409` si ya no está pendiente o si el endpoint falló (queda en `error`, reintentable) |
+| `POST /:id/rechazar` | La descarta sin ejecutar nada |
+
+Detalle de la lista blanca, la guardia y el modelo en `docs/architecture/integrations.md` y
+`data_model_context.md`. Decisión en DEC-030.
 
 ## API — Autenticación
 

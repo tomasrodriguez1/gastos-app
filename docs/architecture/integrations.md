@@ -1,3 +1,18 @@
+Servidor MCP para agentes externos (Claude, ChatGPT, el agente que sincroniza el calendario,
+etc.). Corre en el mismo proceso Hono, como capa fina sobre funciones que ya usa la app. Hay cuatro
+grupos de tools:
+- **Gastos:** solo lectura, salvo `crear_gasto`, que deja el gasto **pendiente** en la bandeja
+  (DEC-017).
+- **Clases particulares:** crean y cambian estados, pero no borran ni deshacen nada (DEC-019).
+- **Ingresos:** `registrar_ingreso` y `resumen_ingresos` (DEC-020).
+- **Propuestas y lectura general:** `proponer_cambio_*`, `listar_propuestas` y `consultar`
+  (DEC-030). Es la única vía para editar, renombrar, eliminar o mover plata, y nunca ejecuta.
+
+**Regla común: ninguna escritura del MCP queda confirmada.** Los gastos quedan `pendiente` en la
+bandeja, los ingresos y los pagos de clases quedan `pendiente` / por confirmar en `/ingresos`, y
+cualquier edición, eliminación o movimiento de plata queda como **propuesta** en `/aprobaciones`.
+Un humano aprueba o descarta. El MCP no tiene ninguna tool para aprobar ni rechazar.
+
 # Gastos App — Integraciones
 
 ## Servicios externos
@@ -180,91 +195,6 @@ lo revisa/edita y aprieta "Enviar". A diferencia de la clasificación best-effor
 `GROQ_API_KEY` (la misma que clasificación); modelo configurable vía `GROQ_WHISPER_MODEL`
 (default `whisper-large-v3-turbo`).
 
-## Agente por Telegram (`/api/agente/telegram/*`, n8n como tubo)
-
-El mismo agente de `/agente` (`construirAgente` en `server/agente.js`: modelo, prompt, 14 tools,
-tope de 16 pasos) atiende un chat personal de Telegram. n8n solo transporta: no tiene nodo AI
-Agent ni modelo de chat. La app además avisa proactivamente cuando la ingesta de tarjeta inserta
-un gasto "flaco". Decisión en DEC-018.
-
-Auth de los tres endpoints entrantes: `Authorization: Bearer <TELEGRAM_AGENTE_TOKEN>`,
-timing-safe, montados antes del gate global y exentos de él. Sin token configurado o sin Bearer
-correcto: 401 siempre, también en dev. Body JSON, límite 64KB. Implementación en
-`server/telegram.js` y `server/telegram/`.
-
-### Aviso de gasto flaco (app → n8n → Telegram)
-
-Se dispara solo cuando `POST /api/ingesta` (Edwards, `origen='mail'`) o
-`POST /api/ingesta/telefono` (BICE, `origen='telefono'`) **insertan** un gasto nuevo. Un
-duplicado por `fuente_id` no avisa, y tampoco avisan los orígenes chat, manual, mcp ni sync.
-
-| Aspecto | Detalle |
-|---------|---------|
-| Flaco | Después de guardar, si se cumple cualquiera: `estado='error_parseo'`, no hubo hit en `comercio_mapeo` (tipos/contexto los puso el modelo), o `contexto` vacío. Con hit de memoria y contexto lleno no se avisa |
-| Texto | Lo redacta el modelo del agente (`OPENAI_MODEL`, un paso, sin tools): texto plano en español de Chile, comercio, monto, banco y una sola pregunta por lo que falta. Si es `error_parseo`, dice que no se pudo leer y pide comercio y monto. Sin `OPENAI_API_KEY`, o si el modelo falla o devuelve vacío, usa una plantilla fija |
-| Destino | `POST N8N_TELEGRAM_AVISO_URL`, header `Authorization: Bearer <TELEGRAM_AGENTE_TOKEN>` (secreto compartido; el Webhook de n8n lo valida con Header Auth). Timeout 15s, porque el webhook espera a que Telegram envíe |
-| Respuesta esperada | La salida del nodo Telegram (Webhook con "Respond: When Last Node Finishes" + "First Entry JSON"). La app lee `message_id` y `chat.id` (en la raíz o dentro de `result`) y registra sola `telegram_avisos` y el texto en el historial `telegram:<chat.id>`. Si la respuesta no trae el mensaje, el aviso igual llega, pero contestarlo cae como turno normal |
-| Payload | `{ gastoId, origen: 'mail'\|'telefono', banco, fecha, motivo, monto, usd, tipos, contexto, flaco: true, razones: ('error_parseo'\|'sin_memoria'\|'sin_contexto')[], texto }` |
-| Cardinalidad | Un gasto, un POST, un mensaje. Sin agrupar ni ventanas de tiempo |
-| Fallos | Best-effort: la ingesta lo dispara sin esperar (fire-and-forget) y ningún fallo de modelo, red o n8n la afecta. Sin `N8N_TELEGRAM_AVISO_URL` no se lee el gasto ni se llama al modelo |
-
-### `POST /api/agente/telegram/aviso` (manual → app)
-
-Body `{ gastoId }`. Evalúa el gasto con la misma regla, redacta el texto y lo envía a n8n si
-hay URL configurada. Si no hay hit de memoria registrado, lo recalcula contra `comercio_mapeo`.
-Responde `{ ok, flaco, razones, texto, enviado }`. 404 si el gasto no existe y 409 si ya no está
-`pendiente`/`error_parseo`. Sirve para reenviar a mano un aviso perdido o probar la redacción.
-
-### `POST /api/agente/telegram/avisos` (respaldo, externo → app)
-
-No forma parte del flujo normal: la app registra el aviso sola con la respuesta del webhook. Sirve
-para registrarlo desde afuera si esa respuesta no trajo el mensaje enviado.
-
-| Aspecto | Detalle |
-|---------|---------|
-| Body | `{ gastoId, chatId, messageId, texto? }` — `messageId` es el `message_id` que devolvió Telegram al enviar el aviso. `chatId`/`messageId` aceptan número o texto numérico |
-| Efecto | Upsert en `telegram_avisos` `(chat_id, message_id) → gasto_id`. Si viene `texto`, lo agrega al historial de `telegram:<chatId>` como mensaje `assistant` (id fijo `aviso:<chatId>:<messageId>`, un reintento lo pisa) |
-| Errores | 400 si faltan campos, 404 si el gasto no existe, 409 si ya no está `pendiente`/`error_parseo` (no guarda nada) |
-| Respuesta | `{ ok: true }` |
-
-### `POST /api/agente/telegram/chat` (Telegram → n8n → app)
-
-No reutiliza `POST /api/agente/chat`, que es un stream de sesión de browser con el historial en
-el body.
-
-| Aspecto | Detalle |
-|---------|---------|
-| Body | `{ conversacionId, texto, replyToMessageId? }` — `conversacionId` es el `chat.id` de Telegram; `texto` es el mensaje o la transcripción que hizo n8n; `replyToMessageId` es `message.reply_to_message.message_id` si contesta un mensaje |
-| Historial | En el servidor: conversación `telegram:<chat.id>` en `agente_conversaciones`/`agente_mensajes`, mismo formato `UIMessage` que la web (se puede reabrir en `/agente`). Al modelo van los últimos 40 mensajes más el nuevo |
-| Reply a un aviso | Si `replyToMessageId` está en `telegram_avisos`, el prompt de ese turno agrega el gasto con sus datos actuales: preguntar solo lo que falta, aplicar con `editar_gasto` (en `campos` solo lo que cambia), sin confirmar. Si `editar_gasto` lo rechaza porque ya no está pendiente, el agente lo dice en una frase y no reintenta. Si no hay registro, sigue como turno normal y lo dice en una frase |
-| Agente | Mismo modelo, prompt, tools y tope de 16 pasos que `/api/agente/chat`, sin streaming hacia afuera. Nota de canal: texto plano, sin Markdown. No confirma ni ofrece confirmar gastos |
-| Respuesta | `200 { ok: true, texto }`. 400 sin `conversacionId` o `texto`. Si el turno falla (incluido sin `OPENAI_API_KEY`): `502 { ok: false, texto: 'No pude procesar el mensaje, intenta de nuevo.' }`, para que n8n tenga algo que mandar |
-| Latencia | Un turno con varias tools puede pasar los 30s: subir el timeout del HTTP Request de n8n (~120s) |
-
-### Forma del workflow n8n (no versionado en el repo)
-
-Un workflow, dos entradas, sin nodo AI Agent ni `lmChatOpenAi`.
-
-**Entrada A, la persona escribe o manda voz:**
-1. Telegram Trigger (`updates: message`).
-2. If `message.from.username` = `tomas_rodriguez1`. Si no, nodo Telegram con "No estás
-   autorizado para ocupar este bot" y fin: el servidor no recibe nada.
-3. Set "Voice or Text": `text = message.text` o vacío.
-4. If `text` vacío → Telegram Get Voice File (`message.voice.file_id`) → OpenAI Speech to Text.
-   Si no, el `text` del Set. La app no transcribe Telegram (no se usa `/api/agente/transcribir`).
-5. HTTP Request `POST /api/agente/telegram/chat` con `conversacionId = chat.id`, `texto` y
-   `replyToMessageId = message.reply_to_message.message_id` si existe. Bearer
-   `TELEGRAM_AGENTE_TOKEN`, timeout ~120s.
-6. Telegram send message al mismo chat con `text = texto` de la respuesta, sin `parse_mode` y sin
-   atribución de n8n.
-
-**Entrada B, aviso de gasto flaco (dos nodos):**
-1. Webhook POST (la URL que va en `N8N_TELEGRAM_AVISO_URL`), con Header Auth
-   `Authorization: Bearer <TELEGRAM_AGENTE_TOKEN>`. Respond: "When Last Node Finishes";
-   Response Data: "First Entry JSON".
-2. Telegram send message al chat personal con `text = {{ $json.body.texto }}`, sin `parse_mode`.
-   Un mensaje por gasto. Su salida vuelve como respuesta del webhook y la app registra el aviso.
-
 ## Servidor MCP remoto (`/mcp`)
 
 Servidor MCP para agentes externos (Claude, ChatGPT, el agente que sincroniza el calendario,
@@ -289,8 +219,52 @@ Un humano aprueba o descarta. No hay tools para aprobar, editar ni borrar.
 | Tools de viajes (4) | Lectura: `listar_viajes` (por viaje: total, `gasto_antes`/`gasto_durante`, `dias`, `por_dia`, `pct_ale`, `usd_sin_convertir`), `resumen_viaje` (`{ viaje }` → total, `restante` vs presupuesto, antes/durante, `por_dia_durante`, `por_grupo` con subcategorías y %, `pendientes_revision`, `mayores_gastos` top 5). Escritura directa (DEC-025): `crear_viaje` (`{ nombre, fecha_desde, fecha_hasta, estado?: planificado\|en_curso, presupuesto?, emoji?, nota? }`; `code: conflicto` si el nombre ya existe) y `cambiar_estado_viaje` (`{ viaje, estado }`, idempotente). Ambas devuelven `meta.aviso` si quedan dos viajes en curso con fechas cruzadas (la autodetección se apaga) |
 | Tools de clases (10) | Lectura: `listar_alumnos`, `buscar_clases`, `resumen_clases`. Escritura: `crear_alumno`, `agendar_clase`, `mover_clase`, `marcar_dictada`, `marcar_cobro` (pide la plata o la desmarca; no crea ingreso, DEC-027), `cancelar_clase`, `registrar_pago` (deja el pago y el `ingreso` "Clases particulares" **por confirmar**; las clases no pasan a pagadas hasta que se aprueba) |
 | Tools de ingresos (2) | `registrar_ingreso` (escritura: queda `pendiente`, `origen='mcp'`) y `resumen_ingresos` (lectura) |
-| No hay | Tools para confirmar, editar, descartar o borrar gastos, ni para borrar viajes, cambiar su presupuesto o asignar/quitar gastos existentes de un viaje. Tampoco para escribir presupuesto, fondos, FGP, reservas, tarjeta, catálogos o reglas, ni SQL libre. Para clases no hay tools que borren alumnos, clases o pagos, deshagan un pago, reabran una clase pagada, confirmen un pago o editen un ingreso a mano. Para ingresos tampoco hay tools que aprueben, editen o borren: `registrar_ingreso` y `registrar_pago` solo dejan registros pendientes. No llama a Groq ni a OpenAI |
-| Implementación | `server/mcp/index.js` (transporte y auth), `server/mcp/tools.js` (schemas, descripciones y handlers de gastos), `server/mcp/toolsClases.js` (tools de clases), `server/mcp/errores.js` (`ErrorTool`), `server/consultas/gastos.js` (búsqueda y agregación por fechas), `server/clases/clases.js` (dominio de clases) |
+| Tools de propuestas (10) | `proponer_cambio_gastos`, `_viajes`, `_ingresos`, `_clases`, `_presupuesto`, `_configuracion`, `_fondos`, `_tarjeta`: entrada `{ accion, datos, motivo? }`; la descripción de cada tool lista sus acciones y el `datos` de cada una. Más `listar_propuestas` (`{ estado?, limite? }`) y `consultar` (`{ recurso, ciclo?, estado?, id?, nombre? }`, solo lectura, ver abajo) |
+| No hay | Tools para aprobar, rechazar o ejecutar directo una propuesta; para crear gastos, ingresos o pagos ya confirmados; para aprobar, descartar o confirmar ingresos y pagos de clases; para tocar passkeys, auth o la ingesta; ni SQL libre. Las edición/eliminación existen solo como propuesta. No llama a Groq ni a OpenAI |
+| Implementación | `server/mcp/index.js` (transporte y auth), `server/mcp/tools.js` (schemas, descripciones y handlers de gastos), `server/mcp/toolsClases.js` (tools de clases), `server/mcp/toolsPropuestas.js` y `server/mcp/acciones.js` (propuestas y `consultar`), `server/propuestas.js` (dominio de propuestas y `/api/propuestas`), `server/internas.js` (llamadas internas), `server/mcp/errores.js` (`ErrorTool`), `server/consultas/gastos.js` (búsqueda y agregación por fechas), `server/clases/clases.js` (dominio de clases) |
+
+### Propuestas de cambio (DEC-030)
+
+Cada `proponer_cambio_*` valida `datos` con Zod, lee el estado actual (para el antes/después y para
+validar contra los catálogos), arma una petición a la API de la app y la guarda en `propuesta` como
+`pendiente`. Responde `{ lote, estado: "pendiente", propuestas: [{ id, riesgo, titulo }], mensaje }`.
+Decir "ya se hizo" es un error: lo único cierto es que quedó esperando aprobación. Errores comunes:
+`validacion` (datos mal formados, banco o tipo que no existe, fecha futura, o una edición que deja todo
+igual), `no_encontrado` (el gasto, viaje, ingreso, etc. no existe) y `conflicto` (por ejemplo editar un
+ingreso de pago de clases).
+
+| Tool | Acciones (`accion`) | Riesgo |
+|------|---------------------|--------|
+| `proponer_cambio_gastos` | `editar` (campos o motivo), `confirmar` (`ids`, una propuesta por gasto), `eliminar` (`ids`), `no_duplicado` | edición / eliminación |
+| `proponer_cambio_viajes` | `editar` (también renombrar), `eliminar`, `asignar_gastos`, `quitar_gastos` | edición / eliminación |
+| `proponer_cambio_ingresos` | `editar`, `eliminar`, `crear_fuente`, `editar_fuente` | dinero / eliminación / edición |
+| `proponer_cambio_clases` | `editar_alumno`, `crear_familia`, `editar_familia`, `eliminar_familia`, `eliminar_clase`, `deshacer_pago` | edición / eliminación / dinero |
+| `proponer_cambio_presupuesto` | `editar` (montos de categorías, ingresos previstos y fondos de un ciclo; con guardia), `copiar_ciclo_anterior` | edición / eliminación |
+| `proponer_cambio_configuracion` | `catalogo_crear`, `catalogo_renombrar`, `catalogo_eliminar`, `regla_crear`, `regla_editar`, `regla_eliminar`, `olvidar_comercio` | edición / eliminación |
+| `proponer_cambio_fondos` | `reserva_crear`, `reserva_editar`, `reserva_saldo`, `ahorro_movimiento`, `fgp_movimiento`, `fgp_borrar_movimiento`, `fgp_traspaso`, `fgp_standby` | edición / dinero / eliminación |
+| `proponer_cambio_tarjeta` | `pagar` (`origen` fondo, directo o abonos), `abono`, `borrar_abono`, `fondo_aporte`, `fondo_retiro`, `fondo_saldo`, `fondo_borrar_movimiento`, `ciclo` | dinero / eliminación / edición |
+
+**`consultar`** devuelve lo que la UI muestra y las otras tools de lectura no. `recurso` ∈ `presupuesto`
+(necesita `ciclo`), `presupuesto_ciclos`, `catalogo_grupos` (con ids y subcategorías), `catalogo_tipos`,
+`catalogo_bancos`, `catalogo_contextos`, `reglas_mapeo`, `comercios`, `duplicados` (necesita `ciclo`),
+`ingresos` (`ciclo?`, `estado?`), `ingresos_pendientes`, `fuentes_ingreso`, `clases_pagos`, `familias`,
+`reservas`, `saldos_reserva` (necesita `id`), `ahorro_movimientos` (`nombre?`), `tarjeta_resumen`,
+`tarjeta_fondo`, `tarjeta_abonos`, `tarjeta_ciclos`, `fgp_movimientos` y `fgp_standby`. Solo GET, sobre
+una lista fija de rutas; las listas de más de 200 filas se cortan y `meta.cortado` lo indica.
+
+**Aprobación (`/api/propuestas`, solo desde la app):** `GET /?estado` (por defecto `pendiente` y
+`error`), `GET /contador` → `{ pendientes }`, `POST /:id/aprobar`, `POST /:id/rechazar`. Aprobar
+ejecuta `peticion` con una llamada interna (`server/internas.js`) por el mismo endpoint que usa la UI;
+antes verifica la lista blanca y, si hay `guardia`, que el dato no haya cambiado. Respuestas: `200` con
+la propuesta, `404` si no existe, `409` si ya no está pendiente o si el endpoint falló (la propuesta
+queda en `error` con el motivo y se puede reintentar).
+
+**Lista blanca (`ESCRITURAS_PERMITIDAS`):** gastos (`PATCH`/`DELETE /:id`, `duplicados/excluir`),
+ingresos (`PATCH`/`DELETE /:id`, fuentes), viajes (`PATCH`/`DELETE /:id`, `asignar`, `desasignar`),
+clases (alumnos, familias, `DELETE /:id`, `DELETE /pagos/:id`), presupuesto (`PUT /:ciclo`,
+`copiar-anterior`), catálogos, reglas de mapeo, comercios, reservas, fondos de ahorro, FGP y tarjeta
+(ciclos, fondo, abonos, `pagar`). Fuera: `/api/auth/*`, `/api/ingesta`, `/api/propuestas`, `/api/datos`,
+aprobar o descartar ingresos, confirmar pagos de clases, y las altas ya confirmadas de ingresos.
 
 **`crear_gasto` y la bandeja:** usa el mismo insert que el chat de `/agente`
 (`ejecutarCrearGasto` → `crearGastoPendiente`), con `origen='mcp'`, `estado='pendiente'` y
@@ -527,8 +501,6 @@ Los datos bancarios llegan indirectamente vía n8n. GAP: detalle de conexiones b
 | `GROQ_WHISPER_MODEL` | Railway / .env | Todos (opcional, default `whisper-large-v3-turbo`) |
 | `OPENAI_API_KEY` | Railway / .env | Todos (opcional — sin ella, `/api/agente/chat` responde 503 y la ingesta clasifica con Groq o sin tipos) |
 | `MCP_TOKEN` | Railway / .env | Todos (opcional — sin ella, `/mcp` responde 401 siempre) |
-| `TELEGRAM_AGENTE_TOKEN` | Railway / .env y credencial Header Auth en n8n | Todos (opcional — sin ella, `/api/agente/telegram/*` responde 401 siempre) |
-| `N8N_TELEGRAM_AVISO_URL` | Railway / .env | Todos (opcional — sin ella, no salen avisos y la ingesta sigue igual) |
 
 ## Entornos
 
@@ -543,12 +515,14 @@ Los datos bancarios llegan indirectamente vía n8n. GAP: detalle de conexiones b
 - GAP: instancia n8n exacta y credenciales de workflows.
 - GAP: monitoreo de salud del webhook n8n.
 - GAP: `/mcp` no tiene rate limiting. Solo lo protege el Bearer, igual que `/api/ingesta`.
-- GAP: el workflow de Telegram en n8n no está versionado; su forma está documentada arriba y se
-  valida a mano con el bot real.
-- GAP: si el proceso se reinicia entre el insert y el envío, o n8n falla, el aviso de ese gasto se
-  pierde (best-effort). Se reenvía con `POST /api/agente/telegram/aviso`.
-- GAP: `TELEGRAM_AGENTE_TOKEN` se usa en las dos direcciones (app ↔ n8n). Si hace falta revocarlas
-  por separado, agregar un secreto propio para el webhook de avisos.
+- GAP: propuestas (DEC-030) — un cliente MCP puede llenar `/aprobaciones` de propuestas sin tope ni
+  limpieza: no hay límite por lote ni expiración, y las aprobadas o rechazadas se acumulan. El detalle
+  antes/después no oculta montos con el modo privacidad. Solo el presupuesto tiene guardia contra
+  cambios entre proponer y aprobar; las demás propuestas por campo se aplican sobre el dato vigente.
+  Renombrar o borrar un elemento de un catálogo no actualiza los gastos ya guardados. Cambiar el
+  `dia_pago` o el saldo del fondo TC no valida contra los pagos pendientes. `deshacer_pago` solo
+  encuentra un pago entre los últimos 500, y `borrar_abono` / `fondo_borrar_movimiento` entre los
+  últimos 50 movimientos (lo mismo que muestran `/api/tarjeta/abonos` y `/api/tarjeta/fondo`).
 - GAP: `buscar_gastos` y `resumir_gastos` cargan todas las filas que pasan los filtros SQL y
   paginan o agregan en memoria, porque el filtro por grupo depende de `resolverCategoria`. Sin
   filtros eso es toda la tabla (~1000 filas hoy). Revisar si el volumen crece mucho.

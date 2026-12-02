@@ -1,20 +1,19 @@
 // Tools del servidor MCP: 6 de gastos + 4 de viajes (acá) + 10 de clases particulares
-// (toolsClases.js) + 2 de ingresos (toolsIngresos.js). Capa fina: validan el input (antes de tocar la DB) y
+// (toolsClases.js) + 2 de ingresos (toolsIngresos.js) + 10 de propuestas y lectura general
+// (toolsPropuestas.js). Capa fina: validan el input (antes de tocar la DB) y
 // delegan en funciones que ya usa la app — ejecutarCrearGasto (mismo camino que
 // el chat de /agente), resumenCiclo, cargarCatalogos, el read service de
 // server/consultas/gastos.js y server/clases/clases.js. Sin SQL acá.
 //
-// Gastos: la única escritura es crear_gasto, que deja el gasto en estado
-// 'pendiente' en la bandeja (/bandeja, /log). No hay tools para confirmar,
-// editar ni borrar gastos, ni para escribir presupuesto, fondos o catálogos.
+// Gastos: crear_gasto deja el gasto en estado 'pendiente' en la bandeja (/bandeja, /log).
 // Viajes (DEC-025): crear_viaje y cambiar_estado_viaje escriben directo — un viaje no es plata y
-// lo que provoca (gastos nuevos etiquetados con el viaje) sigue naciendo pendiente. No pueden
-// borrar viajes, cambiar su presupuesto ni asignar/quitar gastos existentes.
-// Clases: crean alumnos/clases y cambian estados. No borran nada ni reabren un pago (ver
-// toolsClases.js).
+// lo que provoca (gastos nuevos etiquetados con el viaje) sigue naciendo pendiente.
+// Clases: crean alumnos/clases y cambian estados (ver toolsClases.js).
 // Ingresos: registrar_ingreso y registrar_pago (clases) dejan el ingreso y el pago PENDIENTES de
-// aprobación humana en /ingresos, igual que crear_gasto en la bandeja: ninguna escritura del MCP
-// queda confirmada (DEC-020).
+// aprobación humana en /ingresos, igual que crear_gasto en la bandeja (DEC-020).
+// Editar, renombrar, eliminar y mover plata (DEC-030): solo como PROPUESTA con las tools
+// proponer_cambio_* — quedan en /aprobaciones y las ejecuta una persona al aprobar. Ninguna tool
+// de este servidor aprueba, así que ningún cambio de plata se confirma sin un humano.
 //
 // Todas responden { ok: true, data, meta } o { ok: false, error, code } con
 // code ∈ validacion | no_autorizado | duplicado | no_encontrado | conflicto | interno.
@@ -23,6 +22,7 @@ import { z } from 'zod'
 import { ErrorTool } from './errores.js'
 import { TOOLS_CLASES, depsClases } from './toolsClases.js'
 import { TOOLS_INGRESOS, depsIngresos } from './toolsIngresos.js'
+import { TOOLS_PROPUESTAS, depsPropuestas } from './toolsPropuestas.js'
 import { cargarCatalogos } from '../catalogos.js'
 import { ejecutarCrearGasto } from '../agente.js'
 import { obtenerGastoPorId } from '../gastos/actualizar.js'
@@ -673,6 +673,7 @@ export const TOOLS = [
   listarCatalogos,
   ...TOOLS_CLASES,
   ...TOOLS_INGRESOS,
+  ...TOOLS_PROPUESTAS,
 ]
 
 export const depsPorDefecto = {
@@ -688,6 +689,7 @@ export const depsPorDefecto = {
   editarViaje: (id, cambios) => editarViaje(id, cambios),
   ...depsClases,
   ...depsIngresos,
+  ...depsPropuestas,
   ahora: () => new Date(),
 }
 

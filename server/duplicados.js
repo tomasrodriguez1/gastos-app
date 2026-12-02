@@ -37,14 +37,45 @@ function tokenizar(texto) {
 }
 
 function montoEfectivo(g) {
-  return Math.round(toMonto(g.monto_real ?? g.monto ?? g.monto_clp_manual ?? 0))
+  // Primer monto positivo: un gasto USD tiene monto/monto_real en 0 y el CLP en monto_clp_manual.
+  const monto = [g.monto_real, g.monto, g.monto_clp_manual].find(v => toMonto(v) > 0)
+  return Math.round(toMonto(monto ?? 0))
 }
 
-function montosSimilares(a, b) {
-  if (a === 0 && b === 0) return true
+// Tolerancia de ±1% con un piso absoluto chico (conversión/redondeo entre bancos).
+// El piso es en la unidad del monto: $10 en CLP, 5 centavos en USD.
+function montosSimilares(a, b, piso = 10) {
+  if (a <= 0 || b <= 0) return false
   const diff = Math.abs(a - b)
-  const pct = Math.max(a, b) === 0 ? 0 : diff / Math.max(a, b)
-  return diff <= 100 || pct <= 0.01
+  return diff <= Math.max(piso, Math.max(a, b) * 0.01)
+}
+
+// Compara el monto de dos gastos: en CLP si ambos lo tienen; si ninguno tiene CLP,
+// en USD. Gastos sin monto (o uno solo en USD) no se consideran similares.
+function montosGastosSimilares(a, b) {
+  const clpA = montoEfectivo(a)
+  const clpB = montoEfectivo(b)
+  if (clpA > 0 && clpB > 0) return montosSimilares(clpA, clpB)
+  if (clpA === 0 && clpB === 0) return montosSimilares(toMonto(a.usd) || 0, toMonto(b.usd) || 0, 0.05)
+  return false
+}
+
+function montosGastosIguales(a, b) {
+  const clpA = montoEfectivo(a)
+  const clpB = montoEfectivo(b)
+  const usdA = toMonto(a.usd) || 0
+  const usdB = toMonto(b.usd) || 0
+  if (clpA === 0 && usdA === 0) return false
+  return clpA === clpB && usdA === usdB
+}
+
+function mismoBanco(a, b) {
+  return Boolean(a.banco) && Boolean(b.banco) && a.banco === b.banco
+}
+
+function comparteTokenMotivo(motivoA, motivoB) {
+  const palabrasB = new Set(normalizarMotivo(motivoB).split(' ').filter(Boolean))
+  return normalizarMotivo(motivoA).split(' ').filter(Boolean).some(p => palabrasB.has(p))
 }
 
 function diffDias(fechaA, fechaB) {
@@ -71,29 +102,41 @@ function desplazarFecha(fecha, dias) {
   return d.toISOString().slice(0, 10)
 }
 
-function clasificarSimilitud(candidato, existente) {
-  const fechaA = fechaISO(candidato.fecha)
-  const fechaB = fechaISO(existente.fecha)
-  const montoA = montoEfectivo(candidato)
-  const montoB = montoEfectivo(existente)
-  const motivoA = normalizarMotivo(candidato.motivo)
-  const motivoB = normalizarMotivo(existente.motivo)
-  const dias = diffDias(fechaA, fechaB)
+function esAlta(a, b) {
+  return fechaISO(a.fecha) === fechaISO(b.fecha) &&
+    Boolean(normalizarMotivo(a.motivo)) &&
+    normalizarMotivo(a.motivo) === normalizarMotivo(b.motivo) &&
+    montosGastosIguales(a, b)
+}
 
+// Media: mismo monto en ±2 días con motivos distintos. Si además comparten banco,
+// exige una palabra en común: mismo banco + sin palabras compartidas = otra compra.
+function esMedia(a, b) {
+  if (!montosGastosSimilares(a, b)) return false
+  if (diffDias(fechaISO(a.fecha), fechaISO(b.fecha)) > 2) return false
+  if (normalizarMotivo(a.motivo) === normalizarMotivo(b.motivo)) return false
+  return !mismoBanco(a, b) || comparteTokenMotivo(a.motivo, b.motivo)
+}
+
+// Baja: motivo casi igual en ±3 días Y monto similar (sin monto, "Uber" y "Uber" de
+// importes distintos son viajes distintos).
+function esBaja(a, b) {
+  return diffDias(fechaISO(a.fecha), fechaISO(b.fecha)) <= 3 &&
+    montosGastosSimilares(a, b) &&
+    similitudMotivo(a.motivo, b.motivo) >= 0.80
+}
+
+function clasificarSimilitud(candidato, existente) {
   // Alta relajada vs el detector de ciclo: misma fecha + motivo + monto,
   // aunque el banco difiera (chat BICE vs mail Edwards de la misma compra).
-  if (fechaA === fechaB && motivoA && motivoA === motivoB && montosSimilares(montoA, montoB)) {
+  if (fechaISO(candidato.fecha) === fechaISO(existente.fecha) &&
+    montosGastosSimilares(candidato, existente) &&
+    normalizarMotivo(candidato.motivo) &&
+    normalizarMotivo(candidato.motivo) === normalizarMotivo(existente.motivo)) {
     return { confianza: 'alta', razon: 'fecha_motivo_monto' }
   }
-
-  if (montosSimilares(montoA, montoB) && dias <= 2 && motivoA !== motivoB) {
-    return { confianza: 'media', razon: 'monto_similar_fecha_cercana' }
-  }
-
-  if (dias <= 3 && similitudMotivo(candidato.motivo, existente.motivo) >= 0.80) {
-    return { confianza: 'baja', razon: 'motivo_similar' }
-  }
-
+  if (esMedia(candidato, existente)) return { confianza: 'media', razon: 'monto_similar_fecha_cercana' }
+  if (esBaja(candidato, existente)) return { confianza: 'baja', razon: 'motivo_similar' }
   return null
 }
 
@@ -179,105 +222,37 @@ export async function detectarDuplicadosCiclo(sql, ciclo, deserializarGasto) {
     })
   }
 
-  // ─── ALTA: misma fecha + motivo_norm + monto_efectivo + banco
-  const claveAlta = {}
-  for (const g of gastos) {
-    if (usados.has(g.id)) continue
-    const k = `${g.fecha}|${normalizarMotivo(g.motivo)}|${montoEfectivo(g)}|${g.banco ?? ''}`
-    if (!claveAlta[k]) claveAlta[k] = []
-    claveAlta[k].push(g)
-  }
-  for (const fila of Object.values(claveAlta)) {
-    if (fila.length < 2) continue
-    const ids = fila.map(g => g.id)
-    if (ids.some(id => usados.has(id))) continue
-    ids.forEach(id => usados.add(id))
-    grupos.push({
-      id: `grp_alta_ex_${grupos.length}`,
-      confianza: 'alta',
-      razon: 'fecha_motivo_monto_banco',
-      gastos: fila,
-    })
-  }
-
-  // ─── MEDIA: mismo monto_efectivo (±1% o ±100), fechas a ±2 días, motivos distintos
-  const disponibles = gastos.filter(g => !usados.has(g.id))
-  const gruposMedia = []
-  const usadosMedia = new Set()
-
-  for (let i = 0; i < disponibles.length; i++) {
-    const a = disponibles[i]
-    if (usadosMedia.has(a.id)) continue
-    const grupo = [a]
-
-    for (let j = i + 1; j < disponibles.length; j++) {
-      const b = disponibles[j]
-      if (usadosMedia.has(b.id)) continue
-      const par = clavePar(a.id, b.id)
-      if (paresExcluidos.has(par)) continue
-
-      const montoA = montoEfectivo(a)
-      const montoB = montoEfectivo(b)
-      const motivoNormA = normalizarMotivo(a.motivo)
-      const motivoNormB = normalizarMotivo(b.motivo)
-
-      if (
-        montosSimilares(montoA, montoB) &&
-        diffDias(a.fecha, b.fecha) <= 2 &&
-        motivoNormA !== motivoNormB
-      ) {
-        grupo.push(b)
-        usadosMedia.add(b.id)
+  // Agrupa los gastos disponibles: cada gasto nuevo debe ser compatible con TODOS
+  // los miembros del grupo (no solo con el primero) y no estar excluido por el usuario.
+  const agrupar = (esPar) => {
+    const disponibles = gastos.filter(g => !usados.has(g.id))
+    const encontrados = []
+    for (let i = 0; i < disponibles.length; i++) {
+      const a = disponibles[i]
+      if (usados.has(a.id)) continue
+      const grupo = [a]
+      for (let j = i + 1; j < disponibles.length; j++) {
+        const b = disponibles[j]
+        if (usados.has(b.id)) continue
+        const compatible = grupo.every(m => !paresExcluidos.has(clavePar(m.id, b.id)) && esPar(m, b))
+        if (compatible) grupo.push(b)
+      }
+      if (grupo.length >= 2) {
+        grupo.forEach(g => usados.add(g.id))
+        encontrados.push(grupo)
       }
     }
-
-    if (grupo.length >= 2) {
-      usadosMedia.add(a.id)
-      gruposMedia.push({
-        id: `grp_media_${gruposMedia.length}`,
-        confianza: 'media',
-        razon: 'monto_similar_fecha_cercana',
-        gastos: grupo,
-      })
-    }
+    return encontrados
   }
-  gruposMedia.forEach(grp => {
-    grp.gastos.forEach(g => usados.add(g.id))
-    grupos.push(grp)
-  })
 
-  // ─── BAJA: similitud de motivo ≥ 0.80, fechas a ±3 días
-  const disponiblesBaja = gastos.filter(g => !usados.has(g.id))
-  const usadosBaja = new Set()
-
-  for (let i = 0; i < disponiblesBaja.length; i++) {
-    const a = disponiblesBaja[i]
-    if (usadosBaja.has(a.id)) continue
-    const grupo = [a]
-
-    for (let j = i + 1; j < disponiblesBaja.length; j++) {
-      const b = disponiblesBaja[j]
-      if (usadosBaja.has(b.id)) continue
-      const par = clavePar(a.id, b.id)
-      if (paresExcluidos.has(par)) continue
-
-      if (
-        diffDias(a.fecha, b.fecha) <= 3 &&
-        similitudMotivo(a.motivo, b.motivo) >= 0.80
-      ) {
-        grupo.push(b)
-        usadosBaja.add(b.id)
-      }
-    }
-
-    if (grupo.length >= 2) {
-      usadosBaja.add(a.id)
-      grupos.push({
-        id: `grp_baja_${grupos.length}`,
-        confianza: 'baja',
-        razon: 'motivo_similar',
-        gastos: grupo,
-      })
+  const niveles = [
+    ['alta', 'fecha_motivo_monto_banco', 'grp_alta_ex', (a, b) => esAlta(a, b) && (a.banco ?? '') === (b.banco ?? '')],
+    ['media', 'monto_similar_fecha_cercana', 'grp_media', esMedia],
+    ['baja', 'motivo_similar', 'grp_baja', esBaja],
+  ]
+  for (const [confianza, razon, prefijo, esPar] of niveles) {
+    for (const grupo of agrupar(esPar)) {
+      grupos.push({ id: `${prefijo}_${grupos.length}`, confianza, razon, gastos: grupo })
     }
   }
 

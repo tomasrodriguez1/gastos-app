@@ -5,6 +5,7 @@ import {
   touchSession,
   revokeSessionByHash,
 } from './db/auth-queries.js'
+import { esSolicitudInterna } from './internas.js'
 
 // ─── CONFIGURACIÓN WEBAUTHN ────────────────────────────────────────────────────
 
@@ -167,16 +168,16 @@ export function rateLimited(c, key, opts) {
  * Reemplaza el middleware global de ACCESS_TOKEN. Deja pasar si:
  *  1. Hay una sesión de passkey válida (nuevo mecanismo), o
  *  2. Se cumple el flujo legacy de ACCESS_TOKEN (cookie o `?t=`), idéntico al anterior.
- * Las rutas bajo /api/auth/*, /api/ingesta, /mcp y /api/agente/telegram/* quedan exentas: cada una aplica su propio gate interno.
+ * Las rutas bajo /api/auth/*, /api/ingesta y /mcp quedan exentas: cada una aplica su propio gate interno.
  */
 export function createAuthMiddleware(accessToken) {
   return async (c, next) => {
+    // Llamada de la app a sí misma (aprobar una propuesta, lecturas del MCP): ver server/internas.js.
+    if (esSolicitudInterna(c.req.raw)) return next()
     const path = new URL(c.req.url).pathname
     if (path.startsWith('/api/auth/') || path.startsWith('/api/ingesta')) return next()
     // /mcp tiene su propio Bearer (MCP_TOKEN) y responde 401 sin él, también en dev.
     if (path === '/mcp' || path.startsWith('/mcp/')) return next()
-    // /api/agente/telegram/* tiene su propio Bearer (TELEGRAM_AGENTE_TOKEN), mismo criterio que /mcp.
-    if (path.startsWith('/api/agente/telegram/')) return next()
 
     if (await checkSession(c)) return next()
 

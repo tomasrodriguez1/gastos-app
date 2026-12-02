@@ -177,15 +177,20 @@ describe('auth /mcp', () => {
 })
 
 describe('descubrimiento', () => {
-  test('expone exactamente las 22 tools (6 de gastos + 4 de viajes + 10 de clases + 2 de ingresos), sin escrituras extra', async () => {
+  test('expone exactamente las 32 tools (6 de gastos + 4 de viajes + 10 de clases + 2 de ingresos + 10 de propuestas y lectura), sin escrituras extra', async () => {
     const client = await conectar()
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name).sort()).toEqual([
       'agendar_clase', 'buscar_clases', 'buscar_gastos', 'cambiar_estado_viaje', 'cancelar_clase', 'comparar_periodos', 'crear_alumno',
       'crear_gasto', 'crear_viaje', 'listar_alumnos', 'listar_catalogos', 'listar_viajes', 'marcar_cobro', 'marcar_dictada', 'mover_clase', 'registrar_ingreso',
       'registrar_pago', 'resumen_clases', 'resumen_ingresos', 'resumen_presupuesto', 'resumen_viaje', 'resumir_gastos',
-    ])
-    const escrituras = ['crear_gasto', 'crear_viaje', 'cambiar_estado_viaje', 'crear_alumno', 'agendar_clase', 'mover_clase', 'marcar_dictada', 'marcar_cobro', 'cancelar_clase', 'registrar_pago', 'registrar_ingreso']
+      'consultar', 'listar_propuestas', 'proponer_cambio_clases', 'proponer_cambio_configuracion', 'proponer_cambio_fondos',
+      'proponer_cambio_gastos', 'proponer_cambio_ingresos', 'proponer_cambio_presupuesto', 'proponer_cambio_tarjeta', 'proponer_cambio_viajes',
+    ].sort())
+    const escrituras = [
+      'proponer_cambio_clases', 'proponer_cambio_configuracion', 'proponer_cambio_fondos', 'proponer_cambio_gastos',
+      'proponer_cambio_ingresos', 'proponer_cambio_presupuesto', 'proponer_cambio_tarjeta', 'proponer_cambio_viajes',
+      'crear_gasto', 'crear_viaje', 'cambiar_estado_viaje', 'crear_alumno', 'agendar_clase', 'mover_clase', 'marcar_dictada', 'marcar_cobro', 'cancelar_clase', 'registrar_pago', 'registrar_ingreso']
     for (const t of tools) {
       expect(t.inputSchema.type).toBe('object')
       expect(t.description.length).toBeGreaterThan(80)
@@ -195,7 +200,7 @@ describe('descubrimiento', () => {
     await client.close()
   })
 
-  test('ninguna tool borra, deshace, reabre, aprueba ni edita: toda escritura queda pendiente', async () => {
+  test('ninguna tool borra, deshace, reabre, aprueba ni edita directo: toda escritura queda pendiente o es una propuesta', async () => {
     const client = await conectar()
     const { tools } = await client.listTools()
     for (const t of tools) {

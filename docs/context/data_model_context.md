@@ -195,6 +195,32 @@ viaje(id TEXT PK, nombre, emoji, fecha_desde TEXT YYYY-MM-DD, fecha_hasta TEXT Y
 - El sync n8n (`clave=gastos`) no toca `viaje_id`; `clave=gastos_manuales` lo reescribe desde el
   cliente como el resto de los campos. Tabla creada en `server/db/migrate-viajes.js`.
 
+### Propuestas de cambio (`propuesta`) — DEC-030
+
+Cambios que el MCP pide y una persona aprueba en `/aprobaciones`. Una fila = una petición a la API
+de la app; un `lote` agrupa las que salieron de una misma llamada. No toca ninguna otra tabla hasta
+que se aprueba.
+
+```sql
+propuesta(id BIGSERIAL PK, lote TEXT, accion TEXT,            -- ej. 'gastos.editar', 'tarjeta.pagar'
+          riesgo 'edicion'|'eliminacion'|'dinero', titulo TEXT,
+          detalle JSONB,      -- [{ campo, antes, despues }]; sin `despues` = dato que se elimina
+          peticion JSONB,     -- { metodo, ruta, body? } contra /api/*, de una lista blanca
+          guardia JSONB NULL, -- { ruta, huella }: si el dato cambió antes de aprobar, falla
+          estado 'pendiente'|'aprobada'|'rechazada'|'error', origen TEXT DEFAULT 'mcp', motivo TEXT,
+          resultado JSONB, error TEXT, created_at, resuelta_at)
+```
+
+- **Máquina de estados:** `pendiente` → `aprobada` | `rechazada`. Si al aprobar el endpoint falla,
+  pasa a `error` (con el motivo en `error`) y desde ahí se puede reintentar o rechazar. `aprobada` y
+  `rechazada` son finales. El contador del menú cuenta `pendiente` + `error`.
+- Aprobar toma la fila con un `UPDATE ... WHERE estado IN ('pendiente','error')` atómico: dos clics
+  no ejecutan la petición dos veces.
+- `peticion.ruta` se valida contra `ESCRITURAS_PERMITIDAS` (`server/propuestas.js`) al crear y al
+  aprobar. `guardia` se usa solo en el presupuesto (PUT del ciclo completo).
+- No hay FK con las entidades que modifica: el objetivo va dentro de `peticion.ruta`.
+- Tabla creada en `server/db/migrate-propuestas.js`.
+
 ### Catálogos
 
 | Tabla | Relación |
@@ -252,21 +278,6 @@ su resultado, reabrir una conversación reconstruye tanto el diálogo como las a
 (crear/editar gasto) sin un modelo de datos aparte para eso. Sin paginación en
 `listarConversaciones()` (`LIMIT 200`) — GAP si crece mucho. Adjuntos de imagen viajan
 embebidos como `data:` URL dentro de `parts` — GAP de tamaño, ver `docs/context/context.md`.
-
-### `telegram_avisos`
-
-| Campo | Detalle |
-|-------|---------|
-| `chat_id` | TEXT — `chat.id` de Telegram |
-| `message_id` | BIGINT — `message_id` del aviso que devolvió Telegram |
-| `gasto_id` | TEXT FK → `gastos(id)` ON DELETE CASCADE |
-| `created_at` | TIMESTAMPTZ |
-
-PK `(chat_id, message_id)`. La registra la app al enviar el aviso de un gasto flaco, con el
-mensaje que devuelve el webhook de n8n (respaldo: `POST /api/agente/telegram/avisos`, solo si el
-gasto sigue `pendiente`/`error_parseo`). Cuando la
-persona contesta ese mensaje, `/api/agente/telegram/chat` resuelve el gasto sin buscar en la
-bandeja. Las conversaciones de Telegram usan las tablas del agente con id `telegram:<chat.id>`.
 
 ### `duplicado_exclusion`
 
@@ -710,7 +721,6 @@ GAP: no hay Row Level Security. App de usuario único con auth por passkey/sesi�
 | — | `comercio_mapeo` (PG-only, `server/db/migrate-comercios.js`) — memoria de comercios (F2) |
 | — | `plata_en_cuenta`, `en_presupuesto` en `gastos` (PG-only, `server/db/migrate-tarjeta-reconciliacion.js`) — métricas de tarjeta F5 |
 | — | `agente_conversaciones`, `agente_mensajes` (PG-only, `server/db/migrate-agente-historial.js`) — historial del agente conversacional (F3) |
-| — | `telegram_avisos` (PG-only, `server/db/migrate-telegram-avisos.js`) — aviso de Telegram → gasto, para atar la respuesta |
 | — | `gastos.financiado_por`, `presupuesto_fondo.estado` (PG-only, `server/db/migrate-fondo-uso.js`) — uso de fondos de ahorro |
 | — | `reserva`, `reserva_saldo` (PG-only, `server/db/migrate-reservas.js`) — tracking de saldos reales vs esperados en reservas externas (F6) |
 | — | `fondo_tarjeta_movimiento` (PG-only, `server/db/migrate-fondo-tarjeta.js`) — fondo común manual para pagar tarjetas |

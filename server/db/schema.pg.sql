@@ -60,6 +60,31 @@ CREATE TABLE IF NOT EXISTS viaje (
   CHECK (fecha_hasta >= fecha_desde)
 );
 
+-- ─── PROPUESTAS DE CAMBIO (DEC-030) ──────────────────────────────────────────
+-- Lo que el MCP quiere editar, renombrar o eliminar queda como una petición a la API y no se
+-- ejecuta hasta que una persona la aprueba en /aprobaciones. Se crea en
+-- server/db/migrate-propuestas.js. Ver docs/context/data_model_context.md.
+
+CREATE TABLE IF NOT EXISTS propuesta (
+  id          BIGSERIAL PRIMARY KEY,
+  lote        TEXT NOT NULL,
+  accion      TEXT NOT NULL,
+  riesgo      TEXT NOT NULL CHECK (riesgo IN ('edicion', 'eliminacion', 'dinero')),
+  titulo      TEXT NOT NULL,
+  detalle     JSONB NOT NULL DEFAULT '[]'::jsonb,
+  peticion    JSONB NOT NULL,
+  guardia     JSONB,
+  estado      TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'aprobada', 'rechazada', 'error')),
+  origen      TEXT NOT NULL DEFAULT 'mcp',
+  motivo      TEXT,
+  resultado   JSONB,
+  error       TEXT,
+  created_at  TIMESTAMPTZ DEFAULT NOW(),
+  resuelta_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_propuesta_pendientes ON propuesta(created_at DESC) WHERE estado IN ('pendiente', 'error');
+
 -- ─── PRESUPUESTO ─────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS presupuesto_ciclo (
@@ -191,15 +216,6 @@ CREATE TABLE IF NOT EXISTS agente_mensajes (
 
 CREATE INDEX IF NOT EXISTS idx_agente_mensajes_conversacion ON agente_mensajes(conversacion_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agente_conversaciones_updated ON agente_conversaciones(updated_at DESC);
-
--- Avisos de Telegram: message_id del aviso → gasto, para atar la respuesta.
-CREATE TABLE IF NOT EXISTS telegram_avisos (
-  chat_id     TEXT NOT NULL,
-  message_id  BIGINT NOT NULL,
-  gasto_id    TEXT NOT NULL REFERENCES gastos(id) ON DELETE CASCADE,
-  created_at  TIMESTAMPTZ DEFAULT NOW(),
-  PRIMARY KEY (chat_id, message_id)
-);
 
 -- ─── DUPLICADOS ──────────────────────────────────────────────────────────────
 

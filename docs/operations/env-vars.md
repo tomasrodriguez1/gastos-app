@@ -19,8 +19,6 @@ Nunca commitear valores reales. Usar `.env.example` como referencia.
 | `RUN_SCHEMA_INIT` | DB schema | All | No | `true` | Ejecutar `schema.pg.sql` al arrancar | `server/index.js` |
 | `VITE_N8N_WEBHOOK_URL` | n8n (client) | All | Yes** | `https://n8n.example.com/webhook/gastos` | Webhook para sync de gastos | `src/hooks/useSyncN8n.js` |
 | `INGESTA_TOKEN` | Ingesta externa | All | Yes*** | `your-random-ingesta-token-here` | Token Bearer que valida `POST /api/ingesta` (n8n → app). Sin token configurado, el endpoint rechaza todo | `server/auth.js`, `server/ingesta.js` |
-| `TELEGRAM_AGENTE_TOKEN` | Agente por Telegram | All | No | `your-random-telegram-token-here` | Token Bearer que valida `POST /api/agente/telegram/*` (n8n → app) y que la app manda como secreto en el POST de avisos a n8n. Propio: no reutiliza `INGESTA_TOKEN`, `MCP_TOKEN` ni `ACCESS_TOKEN`. Sin token configurado, esos endpoints rechazan todo | `server/telegram.js`, `server/telegram/aviso.js` |
-| `N8N_TELEGRAM_AVISO_URL` | Agente por Telegram | All | No | `https://n8n.example.com/webhook/gastos-aviso` | Webhook de n8n que recibe el aviso de un gasto de tarjeta flaco y lo manda por Telegram. Sin ella no salen avisos y la ingesta sigue igual | `server/telegram/aviso.js` |
 | `MCP_TOKEN` | Servidor MCP | All | No**** | `your-random-mcp-token-here` | Token Bearer que valida `POST /mcp` (cliente MCP remoto → app). Propio: no reutiliza `INGESTA_TOKEN` ni `ACCESS_TOKEN`. Sin token configurado, `/mcp` rechaza todo | `server/mcp/index.js` |
 | `GROQ_API_KEY` | Ingesta externa (IA) | All | No | `gsk_...` | Fallback de extracción de campos en `/api/ingesta` y clasificación de respaldo si el agente no clasifica. Sin ella, la extracción queda en el parser y la clasificación, en el agente o sin tipos | `server/ingesta/groq.js` |
 | `GROQ_MODEL` | Ingesta externa (IA) | All | No | `llama-3.1-8b-instant` | Modelo Groq a usar; confirmar el nombre vigente al desplegar (Groq puede deprecar modelos) | `server/ingesta/groq.js` |
@@ -93,11 +91,6 @@ configurada mientras dure la convivencia — ver DEC-009 y el procedimiento de r
 
 ### Servidor MCP remoto (`POST /mcp`)
 - `MCP_TOKEN`
-
-### Agente por Telegram (`/api/agente/telegram/*`)
-- `TELEGRAM_AGENTE_TOKEN`
-- `N8N_TELEGRAM_AVISO_URL`
-- Usa además `OPENAI_API_KEY`/`OPENAI_MODEL` (turnos de chat y redacción de avisos)
 
 ## GAPs
 

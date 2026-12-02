@@ -322,6 +322,7 @@ del MCP queda confirmada, un humano aprueba.
 ## DEC-018 - Agente por Telegram con n8n como tubo y avisos de gastos flacos
 
 Date: 2026-10-06
+Status: reemplazada por DEC-029 (Telegram retirado).
 Context: se quiere usar el agente de `/agente` desde Telegram y que avise al instante cuando un
 gasto de tarjeta entra sin clasificar bien, para completarlo contestando el mensaje.
 Decision:
@@ -554,7 +555,7 @@ Decision:
   (eso es editar gastos, que el MCP no hace).
 - Lectura nueva: `resumen_viaje`, `listar_viajes` ampliada y filtro/agrupación `viaje` en
   `buscar_gastos`/`resumir_gastos`.
-- El agente interno de `/agente` (y Telegram) tiene las mismas cuatro tools de viajes; como con
+- El agente interno de `/agente` tiene las mismas cuatro tools de viajes; como con
   las reservas, el prompt le exige mostrar nombre y fechas y esperar confirmación antes de
   `crear_viaje`. El aviso de viajes cruzados (`avisoSolapamiento`) vive en `server/viajes.js` y lo
   comparten ambos.
@@ -634,6 +635,64 @@ ajustes para retirar (descartada: pierde el motivo).
 Consequences: en `/fondos`, sin tipo de cambio escrito, los USD sin `monto_clp_manual` no se
 convierten y la cobertura lo avisa ("ver en /tarjeta"). Un retiro no crea gasto ni aporte en otro
 fondo: si la plata va a un fondo de ahorro, ese aporte se registra aparte.
+
+## DEC-029 - Se retira el canal Telegram
+
+Date: 2026-12-01
+Context: el agente por Telegram y los avisos de gastos flacos (DEC-018) ya no se usan: el agente
+se consulta desde `/agente` y desde clientes MCP (`/mcp`). En producción el webhook de avisos de n8n
+respondía 404 en cada ingesta y llenaba el log de advertencias.
+Decision:
+- Se eliminan `server/telegram.js`, `server/telegram/`, la migración de `telegram_avisos`, la ruta
+  `/api/agente/telegram/*`, su exención en el gate global y el aviso disparado desde la ingesta.
+- `construirAgente` queda solo para el chat web; se quita `extraSistema` y `ultimosMensajes`,
+  que solo usaba Telegram.
+- Se retiran `TELEGRAM_AGENTE_TOKEN` y `N8N_TELEGRAM_AVISO_URL`.
+Alternatives considered: dejar el código sin configurar las variables (descartada: el código muerto
+sigue en el arranque y en los docs); borrar también la tabla (descartada: no es reversible y no estorba).
+Consequences: la tabla `telegram_avisos` y las conversaciones `telegram:<chat.id>` ya creadas
+quedan huérfanas en la DB, sin código que las use. Se pueden borrar a mano. El workflow de n8n y el
+bot de Telegram hay que desactivarlos aparte, fuera del repo.
+
+## DEC-030 - El MCP puede proponer editar, renombrar y eliminar; una persona aprueba
+
+Date: 2026-12-01
+Context: el MCP solo podía crear (gastos pendientes, ingresos y pagos de clases por aprobar) y leer.
+Corregir un gasto, renombrar un viaje, borrar un duplicado o registrar un pago de tarjeta había que
+hacerlo a mano en la app. Se quiere que un agente externo pueda pedir cualquier cambio que hace una
+persona, sin perder el humano en el medio (DEC-017, DEC-020).
+Decision:
+- Nuevo concepto **propuesta** (tabla `propuesta`, `server/propuestas.js`): una petición guardada
+  (`metodo`, `ruta`, `body`) contra la API de la app, con un título, el antes/después para mostrar
+  y un riesgo (`edicion` | `eliminacion` | `dinero`). Nace `pendiente` y **no ejecuta nada**.
+- 8 tools `proponer_cambio_*` (gastos, viajes, ingresos, clases, presupuesto, configuración, fondos,
+  tarjeta), cada una con un `accion` y un `datos`; más `listar_propuestas` y `consultar` (lectura de
+  tarjetas, fondos, FGP, reservas, catálogos con ids, reglas, duplicados, pagos de clases y
+  presupuesto completo). El MCP pasa de 22 a 32 tools.
+- Las propuestas se aprueban o rechazan en `/aprobaciones` (`/api/propuestas/*`, detrás del gate
+  global; el token del MCP no llega ahí). Aprobar ejecuta la petición **por el mismo endpoint que
+  usa la UI**, así que valen sus validaciones, transacciones y efectos (aprender comercios, etc.).
+  Se toma la fila con un `UPDATE` atómico para que dos clics no la ejecuten dos veces. Si falla,
+  queda en `error` con el motivo y se puede reintentar o rechazar.
+- La ejecución usa una llamada interna (`server/internas.js`): la app se llama a sí misma con un
+  `Request` registrado en un `WeakSet` que el gate global reconoce. No es un token ni un header, así
+  que no se puede falsificar desde afuera.
+- Lista blanca de `método + ruta` (`ESCRITURAS_PERMITIDAS`), validada al crear y otra vez al aprobar.
+  Quedan fuera auth/passkeys, ingesta, `/api/propuestas`, aprobar o descartar ingresos, confirmar
+  pagos de clases y las altas ya confirmadas (para eso siguen `crear_gasto`, `registrar_ingreso` y
+  `registrar_pago`, que nacen pendientes).
+- El presupuesto se edita con un PUT del ciclo completo: la propuesta guarda una **guardia** (huella
+  del presupuesto al proponer) y al aprobar se compara; si cambió entre medio, falla y hay que pedir
+  otra. Lo demás son cambios por campo y no necesitan guardia.
+- Una edición que deja todo igual se rechaza al proponer.
+Alternatives considered: una tool por entidad y acción (descartada: ~45 tools inundan al modelo y cada
+una repetía validaciones); un estado `pendiente` en cada tabla (descartada: toca todos los cálculos);
+ejecutar directo con aviso (descartada: contradice DEC-017 y DEC-020); aprobar desde el MCP con una
+tool aparte (descartada: el humano en el medio no se puede saltar).
+Consequences: nada cambia de plata sin una persona, pero hay una bandeja más que revisar. Renombrar
+o borrar un elemento de un catálogo no actualiza los gastos ya guardados (igual que en la UI). El
+contador del menú suma las propuestas pendientes y las que fallaron. Tras aprobar cambios de
+presupuesto, catálogos o viajes la pantalla pide recargar para verlos en el resto de la app.
 
 ## GAP: decisions to document
 

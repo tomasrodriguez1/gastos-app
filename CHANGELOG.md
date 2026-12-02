@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- MCP: ahora puede proponer editar, renombrar, eliminar y mover plata (gastos, ingresos, viajes, clases, presupuesto, catálogos, reglas de mapeo, comercios, fondos, reservas, FGP y tarjetas) con 8 tools `proponer_cambio_*`, más `consultar` y `listar_propuestas` (22 → 32 tools). Nada se ejecuta: cada cambio queda en la nueva pantalla `/aprobaciones` con el antes y el después, y una persona lo aprueba o rechaza. Ver DEC-030.
+- Fix: el chat del agente ya no se corta con "network error" en pedidos largos o masivos. Bun cerraba toda conexión con más de 10s sin enviar bytes (razonamiento o tools del agente, respuestas JSON de `/mcp`); ahora `idleTimeout` es 120s.
+- Se retira el canal Telegram: endpoints `/api/agente/telegram/*`, avisos de gastos flacos desde la ingesta, migración `telegram_avisos` y variables `TELEGRAM_AGENTE_TOKEN` / `N8N_TELEGRAM_AVISO_URL`. Ver DEC-029.
+- Fix: detección de duplicados menos ruidosa. Baja exige monto similar (antes proponía "Uber" y "Uber" de importes distintos), media usa ±1% sin el piso de $100 y, con el mismo banco, pide una palabra en común; los gastos en $0 ya no se agrupan entre sí, los grupos solo juntan gastos parecidos entre todos sus miembros y alta respeta los pares marcados "no es duplicado".
 - Gastos de efectivo, transferencia o débito quedan marcados como pagados al crearlos, al cambiar el medio de pago y en los que ya estaban cargados.
 - Viajes: descartar posibles gastos individualmente o todos, con persistencia por viaje y opción para volver a mostrarlos, sin alterar gastos ni presupuesto.
 

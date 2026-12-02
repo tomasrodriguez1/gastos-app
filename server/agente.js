@@ -767,17 +767,15 @@ const registrarIngresoTool = tool({
   },
 })
 
-// Configuración del agente compartida entre el chat web (/chat, streaming de
-// sesión) y Telegram (server/telegram.js): mismo modelo, prompt, tools y tope
-// de pasos. `extraSistema` agrega instrucciones del canal o del turno al final
-// del prompt, sin tocar las reglas comunes.
-export function construirAgente({ catalogos, reservas, extraSistema = '' }) {
+// Configuración del agente del chat web (/chat, streaming de sesión): modelo,
+// prompt, tools y tope de pasos.
+export function construirAgente({ catalogos, reservas }) {
   const hoy = new Date().toISOString().slice(0, 10)
   const cicloActual = obtenerCicloActual()
   const system = promptSistema(catalogos, hoy, reservas, cicloActual)
   return {
     model: openai(OPENAI_MODEL),
-    system: extraSistema ? `${system}\n\n${extraSistema}` : system,
+    system,
     tools: {
       buscar_comercio: buscarComercioTool,
       crear_gasto: crearGastoToolFactory(catalogos),

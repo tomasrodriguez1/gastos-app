@@ -11,8 +11,6 @@ import { authRouter } from './routes/auth.js'
 import { ingestaRouter } from './ingesta.js'
 import { createMcpRouter } from './mcp/index.js'
 import { agenteRouter } from './agente.js'
-import { telegramRouter } from './telegram.js'
-import { migrateTelegramAvisos } from './db/migrate-telegram-avisos.js'
 import { tarjetaRouter } from './tarjeta.js'
 import { createAuthMiddleware } from './auth.js'
 import { migrateComercios } from './db/migrate-comercios.js'
@@ -36,6 +34,9 @@ import { migrateTarjetaAbono } from './db/migrate-tarjeta-abono.js'
 import { fgpRouter } from './fgp.js'
 import { migrateViajes } from './db/migrate-viajes.js'
 import { migratePagadoContado } from './db/migrate-pagado-contado.js'
+import { migratePropuestas } from './db/migrate-propuestas.js'
+import { propuestaRouter } from './propuestas.js'
+import { registrarManejador } from './internas.js'
 import { viajeRouter } from './viajes.js'
 import { listarComercios, olvidarComercio } from './comercios.js'
 import { obtenerCicloFinanciero, obtenerMesCalendario } from '../src/utils/ciclos.js'
@@ -65,9 +66,9 @@ await migrateFondoAhorroTipo()
 await migrateFGP()
 await migrateTarjetaPago()
 await migrateTarjetaAbono()
-await migrateTelegramAvisos()
 await migrateViajes()
 await migratePagadoContado()
+await migratePropuestas()
 if (process.env.RUN_SCHEMA_INIT === 'true' || process.env.NODE_ENV !== 'production') {
   await initSchema()
 }
@@ -90,13 +91,6 @@ app.route('/api/ingesta', ingestaRouter)
 
 app.route('/mcp', createMcpRouter())
 
-// ─── AGENTE POR TELEGRAM (n8n como tubo) ─────────────────────────────────────
-// Mismo criterio: token propio (TELEGRAM_AGENTE_TOKEN, Bearer) y exento del
-// gate global. Se monta antes que /api/agente para que no herede la sesión de
-// browser. Ver server/telegram.js.
-
-app.route('/api/agente/telegram', telegramRouter)
-
 // ─── GATE GLOBAL: sesión passkey O ACCESS_TOKEN legacy (en paralelo) ────────
 // ACCESS_TOKEN se mantiene activo hasta confirmar login passkey en producción
 // real — ver docs/architecture/decisions.md DEC-009.
@@ -118,6 +112,7 @@ app.route('/api/clases', clasesRouter)
 app.route('/api/fondos-ahorro', fondoAhorroRouter)
 app.route('/api/fgp', fgpRouter)
 app.route('/api/viajes', viajeRouter)
+app.route('/api/propuestas', propuestaRouter)
 
 // ─── GASTOS ──────────────────────────────────────────────────────────────────
 
@@ -693,4 +688,11 @@ async function shutdown(signal) {
 process.on('SIGTERM', () => { shutdown('SIGTERM') })
 process.on('SIGINT', () => { shutdown('SIGINT') })
 
-export default { port: PORT, fetch: app.fetch }
+// Las propuestas aprobadas y las lecturas del MCP llaman a la propia API (server/internas.js).
+registrarManejador(app.fetch)
+
+// idleTimeout: Bun corta por defecto toda conexión que pasa 10s sin enviar
+// bytes. Un turno del agente (razonamiento, tools) o una llamada /mcp con
+// respuesta JSON puede quedar callado más que eso, y el browser lo ve como
+// "network error". 120s cubre esas pausas; el máximo de Bun es 255.
+export default { port: PORT, fetch: app.fetch, idleTimeout: 120 }

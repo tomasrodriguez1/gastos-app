@@ -37,8 +37,12 @@ function crearServidorMcp(deps) {
         'Clases particulares (módulo aparte): alumnos, clases y pagos. Se pueden crear alumnos, agendar, ' +
         'mover, marcar dictada, cancelar y registrar pagos. Ingresos: registrar_ingreso y resumen_ingresos. ' +
         'Ninguna escritura queda confirmada: los gastos quedan pendientes en la bandeja y los ingresos y ' +
-        'pagos de clases quedan por aprobar en /ingresos; un humano los aprueba. No se borra nada ni ' +
-        'se deshace un pago desde acá.',
+        'pagos de clases quedan por aprobar en /ingresos; un humano los aprueba. Editar, renombrar, eliminar ' +
+        'o mover plata (gastos, ingresos, viajes, clases, presupuesto, catálogos, reglas, fondos, reservas, ' +
+        'FGP, tarjetas) se hace con las tools proponer_cambio_*: dejan una propuesta en /aprobaciones con el ' +
+        'antes y el después y NO ejecutan nada hasta que una persona la aprueba; decí siempre que quedó ' +
+        'propuesto, nunca que ya se hizo. Para hallar ids y nombres exactos usá consultar y las tools de lectura. ' +
+        'Desde acá no se aprueba ni se rechaza nada.',
     },
   )
   const herramientas = definicionesTools()

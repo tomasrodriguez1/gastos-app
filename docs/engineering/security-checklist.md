@@ -53,6 +53,20 @@
       acceso directo al servidor, tiene expiración, y debe desetearse tras usarla.
 - [ ] GAP: sin auditoría de acciones.
 
+## Propuestas de cambio del MCP (DEC-030)
+
+- [ ] El MCP no tiene ninguna tool que apruebe, rechace o ejecute: solo crea propuestas `pendiente`.
+- [ ] `/api/propuestas/*` está detrás del gate global; `MCP_TOKEN` no autentica ahí.
+- [ ] `ESCRITURAS_PERMITIDAS` es una lista blanca de método + ruta (sin query, sin `..`, sin barras extra),
+      validada al crear y otra vez al aprobar. No incluye `/api/auth/*`, `/api/ingesta`, `/api/propuestas`,
+      aprobar/descartar ingresos, confirmar pagos de clases ni altas ya confirmadas.
+- [ ] Las llamadas internas (`server/internas.js`) se reconocen por un `Request` registrado en un `WeakSet`
+      del proceso, no por un header ni un token: una petición externa idéntica sigue pasando por el gate.
+- [ ] Aprobar toma la propuesta con un `UPDATE` atómico, así que un doble clic no ejecuta dos veces.
+- [ ] El error guardado de una propuesta fallida es el del endpoint (`error` o `message`), nunca el stack ni
+      una excepción interna (esas se reemplazan por un mensaje genérico).
+- [ ] GAP: sin límite por lote ni expiración de propuestas, y sin auditoría de quién aprobó.
+
 ## Base de datos
 
 - [ ] `DATABASE_URL` solo en servidor, nunca en cliente.
